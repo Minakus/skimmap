@@ -91,10 +91,10 @@ def mentions(names, tree, cwd, skip):
     """Map name -> files outside `skip` that contain it as a whole word. None if git cannot tell."""
     if tree is None or not names:
         return None if tree is None else {}
-    args = ["grep", "-I", "-z", "-o", "-w", "-F", "--full-name", "-f", "-"]
+    args = ["grep", "-I", "-z", "-o", "-w", "-E", "--full-name", "-f", "-"]
     args += [tree] if tree else ["--untracked"]
     done = subprocess.run(["git", *args], cwd=cwd, capture_output=True,
-                          input="\n".join(sorted(names)).encode() + b"\n")
+                          input="|".join(sorted(names)).replace("$", "\\$").encode() + b"\n")  # one pattern: many are slow
     if done.returncode > 1:
         return None
     found = {}

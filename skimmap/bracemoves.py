@@ -6,6 +6,7 @@ function that either file declares at top level must be declared the same way in
 """
 import posixpath
 import re
+from functools import lru_cache
 
 from .braces import SCRIPT, known_lines
 from .model import ext
@@ -68,6 +69,11 @@ def _imports(path, found):
 
 
 def _declared(path, lines):
+    return _declared_in(path, tuple(lines))
+
+
+@lru_cache(maxsize=512)
+def _declared_in(path, lines):
     """Top-level word -> list of descriptions. Equal descriptions mean the same thing, None means unsure."""
     found = {}
     for chunk in _chunks(lines):

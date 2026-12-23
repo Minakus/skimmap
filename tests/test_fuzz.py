@@ -5,7 +5,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from helpers import change, folded, lines, run_git, start
+from helpers import change, lines, start, write
 from planted_cases import HONEST
 
 ROUNDS = 40
@@ -37,26 +37,24 @@ def test_one_changed_word_is_never_folded(tmp_path, case):
         folder = tmp_path / str(k)
         folder.mkdir()
         start(folder, before)
-        bad, tried = [], 0
+        bad, tried, spots = [], 0, {}
+        for x in lines(change(folder, after), "folded"):
+            if x["side"] == "+" and x["text"].strip():
+                spots.setdefault(x["file"]["new"], []).append(x["no"])
         for seed in plans[k::4]:
             local = random.Random(seed)
-            clean = change(folder, after)
-            spots = {}
-            for x in lines(clean, "folded"):
-                if x["side"] == "+" and x["text"].strip():
-                    spots.setdefault(x["file"]["new"], []).append(x["no"])
             name = local.choice(sorted(spots))
             made = one_edit(local, after[name], spots[name])
             if made and made[0] != after[name]:
                 tried += 1
-                result = change(folder, after | {name: made[0]})
+                result = change(folder, {name: made[0]})
                 hit = [x for x in lines(result) if x["side"] == "+" and x["file"]["new"] == name and x["no"] == made[1]]
                 if hit and hit[0]["state"] == "folded":
                     bad.append((hit[0]["text"], hit[0]["fold"]["reason"]))
-            run_git(folder, "checkout", "-q", "--", ".")
+                write(folder, {name: after[name]})
         return bad, tried
 
     with ThreadPoolExecutor(4) as pool:
         done = list(pool.map(work, range(4)))
-    assert sum(t for _, t in done) >= ROUNDS // 2
+    assert sum(t for _, t in done) >= ROUNDS * 3 // 4
     assert [b for bad, _ in done for b in bad] == []

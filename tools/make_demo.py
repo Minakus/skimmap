@@ -1,9 +1,9 @@
 # Author: Minakus
-"""Build the demo repository: a made-up web shop, and one big "tidy up" commit with a few real changes in it.
+"""Build the demo repository: a made-up web shop, and one big "tidy up" branch with a few real changes in it.
 
     python tools/make_demo.py some/empty/folder
     cd some/empty/folder
-    python -m skimmap main~1..main
+    git diff main | python -m skimmap
 """
 import json
 import re
@@ -52,7 +52,7 @@ def swap(text, *pairs):
 
 
 def after():
-    """What the "tidy up" commit did. Three edits, marked "real", change what the shop does."""
+    """What the "tidy up" branch did. Three edits, marked "real", change what the shop does."""
     files = before()
     del files["shop/utils.py"]
     for name, imports, body in zip(("money", "dates", "text"), IMPORTS, PARTS):
@@ -97,6 +97,8 @@ def main():
         known = set(files)
         git("add", "-A")
         git("commit", "-q", "-m", message)
+        if files["shop/mail.py"] == MAIL:
+            git("switch", "-q", "-c", "tidy-up")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 """Facts about one version of a Python file: where names are bound, and how they are used."""
 import ast
 import re
+from functools import lru_cache
 
 from .neutral import python_tree
 
@@ -92,6 +93,7 @@ def eager(node):
     return parts
 
 
+@lru_cache(maxsize=512)
 def bindings(tree):
     """Top-level name -> list of statements that bind it. Nested or unclear ones are listed as None."""
     found = {}
