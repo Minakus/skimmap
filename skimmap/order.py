@@ -29,10 +29,11 @@ def _rows(file, runs):
         for x in run["old"] + run["new"]:
             if x["state"] in ("folded", "glance") or x.get("moved"):
                 fold = x["fold"] or next(y["fold"] for side in x["moved"] for y in side if y["fold"])
-                if id(fold) not in links:
-                    links[id(fold)] = {"sign": "~", "fold": fold, "count": 0, "line": None}
-                    rows.append(links[id(fold)])
-                links[id(fold)]["count"] += x["state"] == "glance" or x["state"] == "folded"
+                key = fold["state"], fold["reason"]
+                if key not in links:
+                    links[key] = {"sign": "~", "fold": fold, "count": 0, "line": None}
+                    rows.append(links[key])
+                links[key]["count"] += x["state"] == "glance" or x["state"] == "folded"
             else:
                 rows.append(row(x["side"], x["text"], x["no"] if x["side"] == "-" else None,
                                  x["no"] if x["side"] == "+" else None, x))

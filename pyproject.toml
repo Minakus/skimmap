@@ -5,9 +5,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skimmap"
-description = "Turn a big diff into a one-page map of the lines that need your eyes."
+description = "Turn a big diff into one page that says what to read, what to glance at, and what to skip."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Minakus" }]

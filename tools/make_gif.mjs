@@ -69,8 +69,8 @@ async function type(command, output, wait) {
   await shot(wait);
 }
 await type('git diff main --shortstat', safe(stat), 1.4);
-const [head, ...rest] = said.split('\n');
-await type('git diff main | python -m skimmap', `<h1>${safe(head)}</h1>${safe(rest.slice(1, 11).join('\n')).replace(/^!/gm, '<b>!</b>')}\n   ...`, 3.2);
+const [head, total, , ...rest] = said.split('\n');
+await type('git diff main | python -m skimmap', `<h1>${safe(head)}</h1>${safe(total)}\n\n${safe(rest.slice(0, 8).join('\n')).replace(/^!/gm, '<b>!</b>')}\n   ...`, 3.2);
 
 // The page: the same keys and clicks a reader would use.
 await open(pathToFileURL(page).href);
@@ -91,7 +91,8 @@ const press = key => `dispatchEvent(new KeyboardEvent('keydown', { key: '${key}'
 await glide(press('j'), 2.4);
 await glide(press('j'), 2.2);
 await glide(press('j'), 2.0);
-await glide(`document.querySelector('.stop a.fold').click()`, 3.2);
+await glide(`location.hash = 'glance'`, 3.0);
+await glide(`document.querySelector('#glance details').open = true; document.querySelector('#glance details').scrollIntoView()`, 3.0);
 list.push(list.at(-1).split('\n')[0]);
 writeFileSync(join(work, 'list.txt'), list.join('\n'));
 socket.close();

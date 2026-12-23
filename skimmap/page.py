@@ -92,8 +92,8 @@ def _intro(result, entries):
     summaries = sum(k[0] == "glance" for k in entries)
     left = count["read"] + count["suspect"]
     out = [f'<ul class="key"><li class="ink">Read {left:,} line{"s" * (left != 1)}, in {stops} stop{"s" * (stops != 1)}, the odd ones first.</li>'
-           f'<li class="mid">Glance at {summaries} summar{"y" if summaries == 1 else "ies"} that stand for {count["glance"]:,} lines. They look mechanical, but nothing proves it.</li>'
-           f'<li class="fog">Skip {count["folded"]:,} lines. A parser proved that the Python code or JSON data is the same with and without them.</li></ul>',
+           f'<li class="mid"><a href="#glance">Glance</a> at {summaries} summar{"y" if summaries == 1 else "ies"} that stand for {count["glance"]:,} lines. They look mechanical, but nothing proves it.</li>'
+           f'<li class="fog"><a href="#skip">Skip</a> {count["folded"]:,} lines. A parser proved that the Python code or JSON data is the same with and without them.</li></ul>',
            "<p>Keys: <code>j</code> next stop, <code>k</code> back, <code>x</code> mark as read.</p>"]
     if result["blind"]:
         out.append(f'<p class="warn">{len(result["blind"])} file(s) could not be read in full, so nearly all of their lines are shown. '
@@ -108,7 +108,7 @@ def _intro(result, entries):
 
 def render(result, title, kinds):
     entries, ids = _merge(result["folds"])
-    parts = {"title": escape(title), "total": f"{result['total']:,}", "intro": _intro(result, entries), "strip": _strip(result),
+    parts = {"title": escape(title), "headline": ", ".join(f"<span>{escape(part)}</span>" for part in title.split(", ")), "total": f"{result['total']:,}", "intro": _intro(result, entries), "strip": _strip(result),
              "stops": _stops(result, kinds, ids), "glance": _ledger(entries, "glance", LIKELY) or "<p>Nothing in this diff looks mechanical.</p>",
              "skip": _ledger(entries, "folded", PROVEN) or "<p>Nothing could be proven the same.</p>"}
     parts["key"] = hashlib.sha256(parts["stops"].encode()).hexdigest()[:16]

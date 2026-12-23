@@ -1,15 +1,30 @@
 # skimmap
 
-**Turn a big diff into a one-page map of the lines that need your eyes.** No AI, no network, no dependencies.
+**Turn a big diff into one page that says what to read, what to glance at, and what to skip.** No AI, no network, no
+dependencies.
 
-![A 938-line diff becomes "Read 34 of 938 lines", and the first three stops are the three real bugs](docs/demo.gif)
+![A 938-line diff becomes "Read 34, glance at 644, skip 260", and the first three stops are the three real bugs](docs/demo.gif)
 
 ```
 git diff main | python -m skimmap
 ```
 
 The demo is a made-up "tidy up" branch: utilities split into three files, a rename, new quotes, a lock file update, and
-three bugs. skimmap folds 904 of its 938 lines, and the three bugs are the first three stops.
+three bugs. The three bugs are the first three stops.
+
+## Three piles
+
+Every changed line lands in exactly one pile, and the three numbers in the headline always add up to the whole diff.
+
+| Pile | What it is | How sure |
+|---|---|---|
+| **Read** | Everything else. Shown in full, in a useful order, the odd ones first. | |
+| **Glance** | Changes that look mechanical: moved functions, renames, new quotes, indentation, lock files. One summary line stands for each group, and it is always on the page. | Likely, not proven |
+| **Skip** | New layout and plain comments in Python, new layout in JSON. | Checked with a parser |
+
+In the demo, 34 lines are to be read. 27 summaries stand for 644 lines. 260 lines can be skipped. An earlier version said
+"Read 34 of 938 lines" for the same diff, because it also hid moves and renames. That was too much of a promise: whether
+moved or renamed code still behaves the same cannot be proven from the text of a diff.
 
 ## Install
 
@@ -19,7 +34,7 @@ skimmap is not on PyPI yet. From a copy of this repository:
 python -m pip install .
 ```
 
-It needs Python 3.10 or newer and git. Run it inside the repository the diff belongs to.
+It needs Python 3.11 or newer and git. Run it inside the repository the diff belongs to.
 
 ```
 python -m skimmap main..HEAD           # compare two commits
@@ -32,66 +47,75 @@ You get a summary in the terminal and one file, `skimmap.html`. The page works o
 treat it like the code itself. On Windows PowerShell, prefer `python -m skimmap main` over the pipe: older versions of
 PowerShell change the text that goes through a pipe.
 
-## What gets folded
+## What "skip" means
 
-A line is folded only when skimmap can show why. One click on a fold gives the reason, the checks, and the lines.
+skimmap puts only the skipped lines into the old file, and takes only the skipped lines out of the new file. Both times
+the file must keep the same tokens and the same syntax tree (Python), or the same data (JSON, including key order, repeated
+keys and how numbers are written). If that fails, the lines are not skipped. So everything that changes the program or the
+data is in the other two piles.
 
-| Fold | Languages | What has to be true |
+Python comments are skipped only if they read like a sentence, before and after. Tools read comments too (`# noqa`,
+`#| eval: false`, `# type: ignore`), and nobody has a full list of them, so anything that is not a plain sentence goes to
+one of the other piles, and so does new layout right below such a comment.
+
+## What "glance" means
+
+These groups passed some checks, but the checks compare text. Each summary opens to show what was compared, what was not,
+and every line.
+
+| Group | Languages | Goes to the top as **suspect** instead when, for example |
 |---|---|---|
-| Moved code | Python, JavaScript, TypeScript, Go | A whole top-level function or class, removed once and added once. Every outside name it uses leads to the same definition in the new place. If a few lines were edited on the way, those lines are shown as **suspect**. |
-| Renamed | Python, JavaScript, TypeScript, Go | Every `a` became `b`, `a` is gone from the whole repository, `b` did not exist before, and the definition is in the diff. Functions, classes and variables only: public methods, fields and keys stay visible, because other code may find them by name. |
-| Formatting only | Python, JSON | The file with only the folded lines applied parses to the same tree. |
-| Formatting only | JavaScript, TypeScript, Go, Java, C, C++ | Only the space at the start or end of a line differs, outside any string that spans lines. |
-| Comments only | Python; `//` comments elsewhere | Nothing but comments differs, and none of them talks to a tool (`noqa`, `type:`, `eslint-disable`, `go:build`, ...). |
-| Lock files | npm, yarn, pnpm, Poetry, uv, Cargo, Go, ... | The manifest is in the diff too, no new download host, no changed hash for an unchanged version. |
-| Generated files | any | The "do not edit" header was there before, and the source file it names is in the diff. |
+| Moved functions and classes | Python, JavaScript, TypeScript, Go | a line was edited on the way, a name it uses is defined differently in the new file, another file still imports it from the old place or sets a value it uses |
+| Renames | Python, JavaScript, TypeScript, Go | the old name is still used somewhere, the new name existed before, the name is also a key, a field, a public method, or part of a string |
+| Same syntax tree, other spelling | Python | the change also touches a comment that talks to a tool |
+| Space at the ends of lines, `//` comments | JavaScript, TypeScript, Go, Java, C, C++ | (these simply stay in the read pile when in doubt) |
+| Lock files | see below | a hash or an address changed although the version did not, and more |
+| Generated files | any | the source file it names did not change, or the "do not edit" header is new |
 
-Everything else stays visible. When a rule is unsure, it does not fold. When something looks like a move or a rename but
-fails a check, it goes to the top of the page as suspect, together with the check that failed.
+### Lock files
 
-The visible lines come in a simple order: suspect lines, then changed definitions, removed code and changed conditions,
-then code that uses those definitions, then the rest, then tests and documentation. Each stop says why it is where it is.
+`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `Cargo.lock`, `uv.lock`, `poetry.lock`, `pdm.lock`,
+`Pipfile.lock` and `go.sum` are read whole, old and new, and compared package by package. These are always shown as suspect:
+
+- a hash that was changed, added or removed, or another address, while the version stayed the same
+- a download host that no package used before, an address without encryption, or a local path that is new
+- an address or file name that does not fit the name and version of the package
+- a package without a hash in a file that has hashes, or a new script that runs on install (npm)
+- a lock file that changed without its manifest, or that skimmap cannot read completely
+
+Other lock files (Gemfile, composer, bun, ...) cannot be read, so they are suspect as a whole. skimmap never says whether a
+package is good.
 
 ## Does it hide bugs?
 
-That is the only question that matters for a tool like this, so it is what the tests are about. Each planted bug is a
-change that looks boring and is not: one flipped sign in a moved function, a moved function that now reads another
-constant, a condition edited in the middle of a rename. 91 of them were written by an AI model told to break skimmap, in two
-rounds; most of those got past an earlier version. "Honest changes" are everyday edits that must still fold.
+That is the question that matters for a tool like this, so it is what the tests are about. Each planted bug is a change that
+looks boring and is not: one flipped sign in a moved function, a moved function that now reads another constant, a hash
+that changed for the same version. Most of them got past an earlier version, in reviews by AI models that were told to
+break skimmap. "Honest changes" are everyday edits that should not need full reading.
 
 <!-- python tools/scoreboard.py -->
-| Imitates | Bugs planted | Bugs folded away | Honest changes | Their lines folded |
-|---|---:|---:|---:|---:|
-| Moved code | 75 | 0 | 21 | 91% |
-| Renamed | 48 | 0 | 16 | 98% |
-| Formatting only | 19 | 0 | 6 | 100% |
-| Comments only | 19 | 0 | 2 | 100% |
-| Lock files | 4 | 0 | 1 | 75% |
-| Generated files | 2 | 0 | 1 | 50% |
-| **Total** | **167** | **0** | **47** | **92%** |
+SCOREBOARD
 
-A second test takes changes that fold completely, changes one random word in a folded line, and checks that the line comes
-back into view: 40 tries for each of 11 changes, with a fixed seed.
+Read the table for what it is. Every bug in it was known when the rules were last changed. For moves and renames it shows
+that known tricks are caught, not that no trick is left. That is why those lines are to be glanced at and not skipped.
 
-Read these numbers for what they are. Every bug in the table was known when the rules were last changed. They show that
-known tricks are caught, not that no trick is left. If you find one, [it is the most useful issue you can open](CONTRIBUTING.md).
+The skip pile gets a harder test. It takes skimmap's own source, makes hundreds of small edits in one diff, some harmless
+and some not, and then compiles the files with and without the skipped lines. The compiled code must be the same, except
+for line numbers.
 
-Two safety nets do not depend on the rules being right. Folded lines are never dropped: all of them are listed at the end
-of the page. And the program stops with an error if the visible and folded lines do not add up to the whole diff.
+If you find a change in behaviour in the skip pile, [it is the most useful issue you can open](CONTRIBUTING.md).
 
 ## What it can get wrong
 
-- **Lock and generated files are folded by convention, not proof.** skimmap does not know whether a new package version is
-  good, or whether someone edited a generated file by hand while its source changed too. The page labels these folds.
+- **A glance is a real task.** "`charge` moved to fees.py. It uses `LIMIT`" is a question to you: is that the same
+  `LIMIT`, also while the program runs? skimmap looks for code that changes such values, but it cannot find all of it.
 - **Names that are looked up while the program runs.** If code builds the string `"get_" + name`, or a framework finds
-  functions by name, a rename can break it. skimmap refuses to fold the cases it knows (strings, decorators, keyword
-  arguments, `getattr`, test names, class fields), but it cannot know every framework. A renamed class also has another
-  `__name__`, which matters if files outside the diff log or store it.
-- **Comments can lie.** A comment that no longer matches the code is still "comments only".
-- **It judges lines, not design.** A perfect move can still be a bad idea.
-- **Imports are not followed all the way.** A move can create a circular import. That fails loudly, but not in this page.
-- **It shows too much rather than too little.** A new function is new code, and you have to read it. A diff of mostly new
-  code will say something like "Read 1,150 of 1,200 lines", and that is the honest answer.
+  functions by name, a rename can break it, and the summary will not tell you.
+- **Skipped code can still look different to something that reads source text**: line numbers in error messages, a script
+  that searches a file with a regular expression, a documentation tool that looks for a sentence in a comment.
+- **"Same program" means same for the Python that runs skimmap.** Use a Python version close to the one your project uses.
+- **It shows too much rather than too little.** New code is new code, and you have to read it. A diff of mostly new code
+  will say something like "Read 1,150, glance at 30, skip 20", and that is the honest answer.
 - **A piped diff has no commit in it.** To check the files outside the diff, skimmap uses your working copy if it matches the
   diff, or else `HEAD`. For an older commit, name the commits instead: `python -m skimmap abc123^!`. The page says which
   files it used.
@@ -99,21 +123,21 @@ of the page. And the program stops with an error if the visible and folded lines
 ## Compared with other tools
 
 - [difftastic](https://github.com/Wilfred/difftastic) shows a better diff, based on syntax, for many more languages.
-  skimmap is not a diff viewer; it tells you what to skip.
+  skimmap is not a diff viewer; it sorts a diff.
 - [SemanticDiff](https://semanticdiff.com) hides formatting and shows moves and renames, for more languages, in VS Code
-  and on GitHub. skimmap checks whether a moved function still means the same in its new file, and writes a plain file.
+  and on GitHub. skimmap also looks at how a moved function fits its new file, and writes a plain file.
 - [plannotator](https://github.com/backnotprop/plannotator) and other AI reviewers sort a diff into chapters with a
   language model. They can explain intent. skimmap cannot, but it gives the same answer every time and shows its evidence.
 - [diff-core](https://github.com/jamesaphoenix/diff-core) is the closest in spirit: it works without a model and ranks changes by flow.
-  It is about where to start, skimmap is about what you can leave out.
-- `git diff -w --color-moved` is already on your computer. It ignores spaces and colours moved lines, but it does not tell
-  you whether the move was safe.
+  It is about where to start, skimmap is about how much attention each part needs.
+- `git diff -w --color-moved` is already on your computer. It ignores spaces and colours moved lines.
 
 ## How it works
 
 `git diff` is parsed into runs of removed and added lines. git also gives the old version of each file, and the new one is
 rebuilt from the diff. Then the rules run one after another, each in its own small file, and may only claim lines that are
-still unclaimed. See [CONTRIBUTING.md](CONTRIBUTING.md) for the map of the code.
+still unclaimed. The program stops with an error if the piles do not add up to the whole diff. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the map of the code.
 
 ## License
 

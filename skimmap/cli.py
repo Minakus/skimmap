@@ -61,7 +61,7 @@ def summary(result):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="skimmap", epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter,
-                                     description="Turn a big diff into a one-page map of the lines that need your eyes.")
+                                     description="Turn a big diff into one page: what to read, what to glance at, what to skip.")
     parser.add_argument("diff", nargs="*", metavar="REV", help="what to compare, as for git diff; leave out to read "
                         "a diff from a pipe, or to see your uncommitted work")
     parser.add_argument("-o", "--output", default="skimmap.html", help="where to write the page (default: %(default)s)")
