@@ -21,7 +21,7 @@ CANNOT_PARSE = (SyntaxError, ValueError, RecursionError, MemoryError)
 TOOL = re.compile(r"#!|# ///|coding[:=]|type:|noqa|pragma|fmt:|nosec|nopep8|nosonar|cython|distutils|language_level|%%"
                   r"|\b(?:pylint|isort|pyright|mypy|ruff|flake8|yapf|black|ty|codespell|autopep8|nuitka[\w-]*)\s*:|pyre|pytype"
                   r"|^#\s*(?:(?:end)?region\b|\||(?-i:MAGIC|COMMAND|DBTITLE)|databricks|[!%+])|codeql|skipcq|noinspection|nosem|lgtm"
-                  r"|sourcery|airflow|\bdag\b|no.?cover|[:\[-]\s*(?:ignore|allow|disable|enable|skip)", re.I)
+                  r"|\w+ignore\b|gitleaks|trufflehog|semgrep|checkov|bandit|sourcery|airflow|\bdag\b|no.?cover|[:\[-]\s*(?:ignore|allow|disable|enable|skip)", re.I)
 # A comment is plain only if it reads like a sentence: three words or more, and no sign that tools use.
 PLAIN = re.compile(r"# [A-Z]?[a-z']+,?(?: (?:[A-Z]?[a-z']+|[A-Z]|\d+)[,.!?]?){2,}")
 
@@ -79,8 +79,11 @@ def python_form(lines):
 
 def json_form(lines):
     """Key order, repeated keys and the spelling of numbers all count as content."""
+    text = "\n".join(lines)
+    if re.search("[\udc80-\udcff]", text):
+        return None  # a byte that is not UTF-8 looks like an escape once it is decoded
     try:
-        data = json.loads("\n".join(lines), object_pairs_hook=lambda pairs: ("object", pairs),
+        data = json.loads(text, object_pairs_hook=lambda pairs: ("object", pairs),
                           parse_int=lambda s: ("number", s), parse_float=lambda s: ("number", s))
     except CANNOT_PARSE:
         return None
@@ -123,12 +126,20 @@ def neutral_parts(file, form, parts, done=(), rename=None):
         return (form(splice(old, [(at, len(a), texts(b)) for at, a, _, b in some])) == want_old
                 and form(splice(new, [(at, len(b), was(a)) for _, a, at, b in some])) == want_new)
 
-    odd = {id(a or b) for _, a, _, b in parts if _bare(was(a), form) != _bare(texts(b), form)}
+    odd = set()
+
+    def look(some):
+        """Remember the parts that cannot be neutral, so that nobody parses for them."""
+        for _, a, _, b in some:
+            one, two = _bare(was(a), form), _bare(texts(b), form)
+            if None not in (one, two) and one != two:
+                odd.add((id((a or b)[0]), len(a), len(b)))
+        return some
 
     def search(some):
         if not some or left[0] <= 0:
             return []
-        if not any(id(a or b) in odd for _, a, _, b in some) and same(some):
+        if not any((id((a or b)[0]), len(a), len(b)) in odd for _, a, _, b in some) and same(some):
             return some
         if len(some) == 1:
             i, a, j, b = some[0]
@@ -136,12 +147,11 @@ def neutral_parts(file, form, parts, done=(), rename=None):
             if len(a) != len(b) or not half:
                 return []
             halves = [(i, a[:half], j, b[:half]), (i + half, a[half:], j + half, b[half:])]
-            odd.update(id(x or y) for _, x, _, y in halves if _bare(was(x), form) != _bare(texts(y), form))
-            return search(halves[:1]) + search(halves[1:])
+            return search(look(halves[:1])) + search(look(halves[1:]))
         half = len(some) // 2
         return search(some[:half]) + search(some[half:])
 
-    kept = search(parts)
+    kept = search(look(parts))
     return kept if same(kept) else []
 
 

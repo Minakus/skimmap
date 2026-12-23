@@ -11,14 +11,23 @@ SOURCE = re.compile(r"\bsources?:\s*[\"']?([\w./-]+\.\w+)", re.I)
 
 def judge_generated(files, world):
     present = {f["new"] for f in files if f["new"] and f["runs"]}
+    every = world["paths"]() if world["known"] else present
     for file in files:
         if file["new"] and file["new"].rpartition("/")[2] in LOCKS:
             judge_lock(file, present, world)
         elif file["old_text"] and file["new_text"]:
-            _generated(file, present)
+            _generated(file, present, every)
 
 
-def _generated(file, present):
+def _source(file, named, every):
+    """The file of the repository that a header means: next to it, from the root, or the only one with that name."""
+    folder, named = file["new"].rpartition("/")[0], re.sub(r"^(\./)+", "", named)
+    near = [p for p in (f"{folder}/{named}".lstrip("/"), named) if p in every]
+    same = [p for p in every if p.endswith("/" + named)]
+    return near[0] if near else same[0] if len(same) == 1 else None
+
+
+def _generated(file, present, every):
     heads = ["\n".join(file[s][:10]) for s in ("old_text", "new_text")]
     lines = [x for run in file["runs"] for x in run["old"] + run["new"]]
     if not HEADER.search(heads[1]):
@@ -28,8 +37,8 @@ def _generated(file, present):
         suspect(lines, "This file says it is generated, but it did not say so before")
     elif not source:
         suspect(lines, "This file says it is generated, but not from what")
-    elif not any(p == source[1] or p.endswith("/" + source[1].lstrip("./")) for p in present - {file["new"]}):
-        suspect(lines, f"This file is generated from {source[1]}, which is not in this diff")
+    elif _source(file, source[1], every) not in present - {file["new"]}:
+        suspect(lines, f"This file says it is generated from {source[1]}, but that file did not change in this diff, or it is not clear which one is meant")
     else:
-        glance(lines, "generated", f"{file['new']} is generated from {source[1]}, which changed too",
+        glance(lines, "generated", f"{file['new']} says it is generated from {_source(file, source[1], every)}, which changed too",
                ["The \"do not edit\" header was there before", "Not checked: whether the tool wrote these lines, or a person"])

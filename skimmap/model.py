@@ -13,7 +13,7 @@ LIKELY = {
     "moved": "Moved",
     "rename": "Renamed",
     "respelled": "Same Python syntax tree, other spelling",
-    "space": "Space at the ends of lines, and blank lines",
+    "space": "Ends of lines, and blank lines",
     "remark": "Comments",
     "lock": "Lock files",
     "generated": "Generated files",

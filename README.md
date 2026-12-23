@@ -52,11 +52,11 @@ PowerShell change the text that goes through a pipe.
 skimmap puts only the skipped lines into the old file, and takes only the skipped lines out of the new file. Both times
 the file must keep the same tokens and the same syntax tree (Python), or the same data (JSON, including key order, repeated
 keys and how numbers are written). If that fails, the lines are not skipped. So everything that changes the program or the
-data is in the other two piles.
+data is in the other two piles. Files that name another encoding than UTF-8, or do not parse, have no skip pile at all.
 
 Python comments are skipped only if they read like a sentence, before and after. Tools read comments too (`# noqa`,
 `#| eval: false`, `# type: ignore`), and nobody has a full list of them, so anything that is not a plain sentence goes to
-one of the other piles, and so does new layout right below such a comment.
+one of the other piles, and so does everything else in the same block of comments, and new layout right next to it.
 
 ## What "glance" means
 
@@ -80,7 +80,9 @@ and every line.
 - a hash that was changed, added or removed, or another address, while the version stayed the same
 - a download host that no package used before, an address without encryption, or a local path that is new
 - an address or file name that does not fit the name and version of the package
-- a package without a hash in a file that has hashes, or a new script that runs on install (npm)
+- a package without a hash in a file that has hashes, or a new script that runs on install (npm). Folders of the project,
+  bundled packages (npm) and packages for other systems (new Yarn) have no hash of their own; the summary names them
+- a package that takes the place of another one, and every change from one git commit to another
 - a lock file that changed without its manifest, or that skimmap cannot read completely
 
 Other lock files (Gemfile, composer, bun, ...) cannot be read, so they are suspect as a whole. skimmap never says whether a
@@ -94,7 +96,18 @@ that changed for the same version. More than half got past an earlier version, i
 break skimmap. "Honest changes" are everyday edits that should not need full reading.
 
 <!-- python tools/scoreboard.py -->
-SCOREBOARD
+| Bugs that look like | Planted | Skipped | Shown in full | Only behind a summary | Honest changes | Lines you need not read in full |
+|---|---:|---:|---:|---:|---:|---:|
+| Moved code | 90 | 0 | 90 | 0 | 21 | 91% |
+| Renames | 65 | 0 | 65 | 0 | 17 | 98% |
+| Layout | 19 | 0 | 18 | 1 | 6 | 100% |
+| Comments | 28 | 0 | 25 | 3 | 2 | 100% |
+| Lock files | 15 | 0 | 15 | 0 | 1 | 75% |
+| Generated files | 3 | 0 | 3 | 0 | 2 | 50% |
+| **Total** | **220** | **0** | **216** | **4** | **49** | **92%** |
+
+Four bugs stand behind a summary: three comments that talk to a tool, and a blank line inside such a comment. More than
+100 further tests check lock files in every format above, honest ones and tampered ones.
 
 Read the table for what it is. Every bug in it was known when the rules were last changed. For moves and renames it shows
 that known tricks are caught, not that no trick is left. That is why those lines are to be glanced at and not skipped.
@@ -112,7 +125,7 @@ If you find a change in behaviour in the skip pile, [it is the most useful issue
 - **Names that are looked up while the program runs.** If code builds the string `"get_" + name`, or a framework finds
   functions by name, a rename can break it, and the summary will not tell you.
 - **Skipped code can still look different to something that reads source text**: line numbers in error messages, a script
-  that searches a file with a regular expression, a documentation tool that looks for a sentence in a comment.
+  that searches a file with a regular expression, `pydoc` printing the comment above a function.
 - **"Same program" means same for the Python that runs skimmap.** Use a Python version close to the one your project uses.
 - **It shows too much rather than too little.** New code is new code, and you have to read it. A diff of mostly new code
   will say something like "Read 1,150, glance at 30, skip 20", and that is the honest answer.

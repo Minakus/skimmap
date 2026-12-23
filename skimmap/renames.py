@@ -55,7 +55,7 @@ def judge_renames(files, world):
         elif len(back[b]) > 1:
             why = f"`{b}` also replaced " + " and ".join(f"`{n}`" for n in sorted(back[b] - {a}))
         else:
-            why = bad_name(a, b) or left_over(files, a, b, outside, world) or why
+            why = bad_name(a, b, where or "") or left_over(files, a, b, outside, world) or why
         if why:
             doubts.append((spots, f"`{a}` became `{b}` here, but {why}"))
         else:

@@ -10,9 +10,16 @@ from .py_rename import python_objection
 from .world import WORD, is_doc
 
 
-def bad_name(a, b):
-    if keyword.iskeyword(a) or keyword.iskeyword(b) or hasattr(builtins, b) or hasattr(builtins, a):
-        return "one of them is a keyword or a builtin"
+GO = set("append any bool byte cap clear close comparable complex copy delete error false float32 float64 imag int int8 int16 int32 int64 iota len"
+         " make max min new nil panic print println real recover rune string true uint uint8 uint16 uint32 uint64 uintptr".split())
+
+
+def bad_name(a, b, where):
+    """Reasons that lie in the two names. `where` is the place of the definition; it tells the language."""
+    path = where.rpartition(":")[0]
+    taken = {n for n in (a, b) if keyword.iskeyword(n) or hasattr(builtins, n)} if path.endswith((".py", ".pyi")) else {a, b} & GO if path.endswith(".go") else ()
+    if taken:
+        return f"`{min(taken)}` is a keyword or a builtin"
     if not (a + b).isascii():
         return "one of them has letters outside plain ASCII, which can look alike"
     if len(a) - len(a.lstrip("_")) != len(b) - len(b.lstrip("_")) or a.endswith("__") or b.endswith("__"):

@@ -82,7 +82,7 @@ def _indent(run):
             text = old[a + k]
             if text and not text.endswith("\\") and not re.match(r"//\S", text):
                 same += [run["old"][a + k], run["new"][b + k]]
-    glance(same, "space", "Indentation, or space at the end of a line",
+    glance(same, "space", "Characters at the ends of lines: indentation, spaces, line endings",
            ["Same text once spaces and tabs at both ends are removed, in the same order", "Not checked by a parser"])
 
 

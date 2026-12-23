@@ -12,7 +12,7 @@ from .world import FOUND_BY_NAME
 
 GLOBALS = set("name status event top length close closed open stop focus blur find print scroll origin parent self frames history location screen"
               " external opener window document global globalThis process module exports require console fetch crypto performance caches"
-              " navigator alert confirm prompt moveTo moveBy scrollTo scrollBy postMessage structuredClone toolbar menubar chrome".split())
+              " navigator localStorage sessionStorage indexedDB customElements alert confirm prompt moveTo moveBy scrollTo scrollBy postMessage structuredClone toolbar menubar chrome".split())
 MEMBERS = re.compile(r"\b(?:class|struct|interface|enum)\b[^;]*$|\btype\s+\w+[^;]*=\s*$")
 DEFINES = r"\b(?:function\s*\*?|class|const|let|var|func)\s+{0}\b|(?<![.\w]){0}\s*:="
 CODE_WORDS = ("as|async|await|case|class|const|default|delete|do|else|export|extends|for|from|func|function|go|if|implements|import"
@@ -41,6 +41,8 @@ def _objection_at(word, code, outer, script):
     keys = [_at(outer, code, m.start() + 1) for m in re.finditer(KEY.format(word), code)] if script else []
     if any(not stack or stack[-1][0] == "{" for stack in keys) or script and re.search(METHOD.format(word), code):
         return "it may be a key in short form"
+    if script and re.search(r"\b(?:private|public|protected|readonly)\s+" + word, code):
+        return "it is a field of a class"
     for found in re.finditer(word, code):
         stack = _at(outer, code, found.start())
         if stack and stack[-1][0] == "{" and MEMBERS.search(stack[-1][1]) and "=" not in code[:found.start()].rpartition("{")[2]:
@@ -53,17 +55,19 @@ def brace_objection(file, side, name, files, _, world):
     text, path = file[side + "_text"], file[side]
     word = r"(?<![\w$])" + re.escape(name) + r"(?![\w$])"
     where, uses, tags = None, 0, ext(file) in SCRIPT and re.search(r"</|/>", "\n".join(text))
-    script, brackets = ext(file) in SCRIPT, []
+    script, brackets, head = ext(file) in SCRIPT, [], ""
     if script and "constructor.name" in world["text"](side):
         return None, "a file in this diff reads `constructor.name`, so the name itself is data", True
-    if script and name in GLOBALS:
+    if script and (name in GLOBALS or re.match(r"on[a-z]+$", name)):
         return None, "browsers and Node have a global with this name", True
     if known_lines(text) < len(text):
         return None, f"{path} has text that spans lines, so strings cannot be told from code", False
     for no, line in enumerate(text, 1):
         outer, code = brackets, PIECE.sub(" ", line)
         for found in re.finditer(r"[(){}\[\]]", code):
-            brackets = _step(brackets, found[0], code[:found.start()])
+            before = code[:found.start()]
+            brackets = _step(brackets, found[0], before if before.strip() else head)  # the brace may stand on its own line
+        head = code if code.strip() else head
         if name not in line:
             continue
         spot = f"{path}:{no}"

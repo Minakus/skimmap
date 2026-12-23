@@ -81,6 +81,7 @@ BUGS = [
      {"a.jsx": "function table() {\n  return null;\n}\nconst x = <table />;\n"}, ["<table />"]),
     ("rename", "call site got a slightly different name", {"q.py": "def load(k):\n    return k\n\n\nprint(load('x'))\n"},
      {"q.py": "def fetch_(k):\n    return k\n\n\nprint(fetch(\"x\"))\n"}, ["def fetch_", "print(fetch("]),
+    ("rename", "Go: builtin hidden by the new name", {"a.go": "package a\n\nfunc size(x int) int {\n\treturn x\n}\n\nvar y = size(1)\n"}, {"a.go": "package a\n\nfunc cap(x int) int {\n\treturn x\n}\n\nvar y = cap(1)\n"}, ["func cap"]),
     ("rename", "JS: key with a default", {"a.js": "function make(o) {\n  const { user = 1 } = o;\n  let y = user;\n  return y;\n}\n"},
      {"a.js": "function make(o) {\n  const { owner = 1 } = o;\n  let y = owner;\n  return y;\n}\n"}, ["{ owner = 1 }"]),
     ("rename", "JS: attribute of a library tag", {"a.jsx": "const options = [1];\nconst x = <Select options={options} />;\n"},
@@ -145,4 +146,7 @@ HONEST = [
     ("comment", "JS comment", {"s.js": "// old words\nrun();\n"}, {"s.js": "// better words, really\nrun();\n"}, 1.0),
     ("lock", "version bump", LOCK, edit(LOCK, *BUMP), 0.7),
     ("generated", "source changed too", PROTO, edit(PROTO, ("user.proto", "name", "full_name"), ("user_pb.py", '"name"', '"full_name"')), 0.5),
+    ("rename", "JS name that only Python has as a builtin", {"a.js": "function total(q) {\n  return q;\n}\ntotal(1);\n"}, {"a.js": "function sum(q) {\n  return q;\n}\nsum(1);\n"}, 1.0),
+    ("generated", "source in the same folder", {"api/user.proto": "a\n", "billing/user.proto": "a\n", "api/user_pb.py": "# Code generated. DO NOT EDIT.\n# source: user.proto\nA = 1\n"},
+     {"api/user.proto": "b\n", "api/user_pb.py": "# Code generated. DO NOT EDIT.\n# source: user.proto\nA = 2\n"}, 0.5),
 ]

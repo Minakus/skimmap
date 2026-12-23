@@ -155,6 +155,24 @@ content-hash = "{version}"
 '''
 
 
+def pdm(version="1.0.0", mark="AA", url=None):
+    source = f'url = "{url}"\n' if url else ""
+    return f'''[metadata]
+groups = ["default"]
+lock_version = "4.5.0"
+content_hash = "sha256:{version.replace('.', '')}"
+
+[[package]]
+name = "leftish"
+version = "{version}"
+{source}summary = "Left"
+groups = ["default"]
+files = [
+    {{file = "leftish-{version}-py3-none-any.whl", hash = "sha256:{mark}"}},
+]
+'''
+
+
 def pipfile(version="1.0.0", mark="AA", url="https://pypi.org/simple"):
     return json.dumps({"_meta": {"sources": [{"name": "pypi", "url": url}]}, "default": {"leftish": {
         "hashes": ["sha256:11", f"sha256:{mark}"], "index": "pypi", "version": "==" + version}}, "develop": {}}, indent=4) + "\n"
@@ -166,7 +184,7 @@ def go(version="v1.0.0", mark="AA"):
 
 FORMATS = {"package-lock.json": (npm, "package.json"), "npm-shrinkwrap.json": (old_npm, "package.json"), "yarn.lock": (yarn, "package.json"),
            "web/yarn.lock": (berry, "web/package.json"), "pnpm-lock.yaml": (pnpm, "package.json"), "Cargo.lock": (cargo, "Cargo.toml"),
-           "uv.lock": (uv, "pyproject.toml"), "poetry.lock": (poetry, "pyproject.toml"), "Pipfile.lock": (pipfile, "Pipfile"), "go.sum": (go, "go.mod")}
+           "uv.lock": (uv, "pyproject.toml"), "poetry.lock": (poetry, "pyproject.toml"), "pdm.lock": (pdm, "pyproject.toml"), "Pipfile.lock": (pipfile, "Pipfile"), "go.sum": (go, "go.mod")}
 READ = pytest.mark.parametrize("name", FORMATS)
 ODD = ["https://evil.example/leftish/-/leftish-1.1.0.tgz", "HTTPS://EVIL.example/leftish-1.1.0.tgz", "git+ssh://git@evil.example/leftish.git#1",
        "http://registry.npmjs.org/leftish/-/leftish-1.1.0.tgz", "file:../leftish-1.1.0.tgz", "../leftish-1.1.0.tgz"]
@@ -186,13 +204,13 @@ def test_honest_bump_gets_one_summary(tmp_path, name):
     result = run(tmp_path, name, FORMATS[name][0](), FORMATS[name][0]("v1.1.0" if name == "go.sum" else "1.1.0", "DD"))
     assert why(result) == "" and shown(result) == ["1", "2"]
     summary, = [f for f in result["folds"] if f["rule"] == "lock"]
-    assert "packages changed version, 0 added, 0 removed" in summary["reason"] and "1.0.0 to" in summary["checks"][0]
+    assert ": 1 package changed version, 0 added, 0 removed" in summary["reason"] and "1.0.0 to" in summary["checks"][0]
 
 
 @READ
 def test_same_version_with_another_hash(tmp_path, name):
-    result = run(tmp_path, name, FORMATS[name][0](), FORMATS[name][0](mark="EVIL"))
-    assert "changed, but its version did not" in why(result) and any("EVIL" in x for x in shown(result))
+    result = run(tmp_path, name, FORMATS[name][0](), FORMATS[name][0](mark="E1E1"))
+    assert "changed, but its version did not" in why(result) and any("E1E1" in x for x in shown(result))
 
 
 @READ
