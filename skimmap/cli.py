@@ -1,0 +1,89 @@
+# Author: Minakus
+"""Command line: read a diff, write the map, print a summary."""
+import argparse
+import os
+import sys
+import webbrowser
+
+from . import __version__, gitio
+from .classify import classify, load
+from .model import RULES
+from .order import KINDS, make_stops
+from .page import write_page
+
+EPILOG = """examples:
+  git diff main | python -m skimmap
+  python -m skimmap main..HEAD
+  python -m skimmap main -- src/        only one folder
+"""
+
+
+def build(data, revs=(), cwd=None):
+    """Turn diff bytes into the full result: counts, folds and ordered stops."""
+    files, top, tree = load(data, list(revs), cwd)
+    result = classify(files, top, tree)
+    result["stops"] = make_stops(files)
+    result["blind"] = [f["new"] or f["old"] for f in files if f["runs"] and f["old_text"] is None and not f["opaque"]]
+    result["tree_known"] = tree is not None
+    return result
+
+
+def headline(result):
+    left = result["count"]["read"] + result["count"]["suspect"]
+    return f"Read {left:,} of {result['total']:,} lines"
+
+
+def summary(result):
+    """Plain text for the terminal."""
+    out = [headline(result), ""]
+    for stop in result["stops"][:12]:
+        path = stop["file"]["new"] or stop["file"]["old"]
+        spot = f"{path}:{stop['no']}" if stop["no"] else path
+        flag = "!" if stop["kind"] == 1 else " "
+        out.append(f"{flag}{stop['number']:>3}  {spot}  ({len(stop['lines'])})\n      {stop['why']}")
+    if len(result["stops"]) > 12:
+        out.append(f"      and {len(result['stops']) - 12} more stops in the map")
+    folded = {}
+    for fold in result["folds"]:
+        folded[fold["rule"]] = folded.get(fold["rule"], 0) + len(fold["lines"])
+    if folded:
+        out += ["", f"Folded {result['count']['folded']:,} lines:"]
+        out += [f"  {RULES[rule].lower():<16} {folded[rule]:>6,}" for rule in RULES if rule in folded]
+    if result["blind"]:
+        out += ["", f"{len(result['blind'])} files could not be read in full, so little or nothing in them was folded."
+                    " Run skimmap inside the repository the diff came from."]
+    return "\n".join(out)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="skimmap", epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     description="Turn a big diff into a one-page map of the lines that need your eyes.")
+    parser.add_argument("diff", nargs="*", metavar="REV", help="what to compare, as for git diff; leave out to read "
+                        "a diff from a pipe, or to see your uncommitted work")
+    parser.add_argument("-o", "--output", default="skimmap.html", help="where to write the page (default: %(default)s)")
+    parser.add_argument("--open", action="store_true", help="open the page in your browser")
+    parser.add_argument("--version", action="version", version=f"skimmap {__version__}")
+    argv = sys.argv[1:] if argv is None else argv
+    cut = argv.index("--") if "--" in argv else len(argv)
+    args = parser.parse_args(argv[:cut])
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+    try:
+        if args.diff or cut < len(argv) or sys.stdin is None or sys.stdin.isatty():
+            data = gitio.diff([*(args.diff or ["HEAD"]), *argv[cut:]])
+        else:
+            data = sys.stdin.buffer.read()
+        result = build(data, args.diff)
+        if not result["stops"] and not result["total"]:
+            print("Nothing to read: the diff is empty.")
+            return 0
+        write_page(result, args.output, headline(result), KINDS)
+    except (ValueError, OSError) as problem:
+        print(f"skimmap: {problem}", file=sys.stderr)
+        return 2
+    print(summary(result))
+    print(f"\nMap: {args.output}")
+    if args.open:
+        webbrowser.open("file://" + os.path.abspath(args.output).replace(os.sep, "/"))
+    return 0

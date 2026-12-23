@@ -1,0 +1,106 @@
+# Author: Minakus
+"""Everything that talks to git. Read-only: diff, cat-file, grep."""
+import os
+import subprocess
+
+DIFF = ["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
+        "--full-index", "-M", "--src-prefix=a/", "--dst-prefix=b/"]
+
+
+def git(args, cwd=None, stdin=None):
+    """Return stdout as bytes, or None when git fails or is missing."""
+    try:
+        done = subprocess.run(["git", *args], cwd=cwd, input=stdin, capture_output=True)
+    except (OSError, ValueError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def root(cwd=None):
+    out = git(["rev-parse", "--show-toplevel"], cwd)
+    return out.decode("utf-8", "surrogateescape").strip() if out else None
+
+
+def diff(revs, cwd=None):
+    """Run git diff ourselves. Raises ValueError with git's own message."""
+    done = subprocess.run(["git", *DIFF, *revs], cwd=cwd, capture_output=True)
+    if done.returncode:
+        raise ValueError(done.stderr.decode("utf-8", "replace").strip() or "git diff failed")
+    return done.stdout
+
+
+def blobs(names, cwd):
+    """Map each object name (hash or rev:path) to its bytes; missing ones are left out."""
+    names = [n for n in dict.fromkeys(names) if n and "\n" not in n]
+    ask = "\n".join(names).encode("utf-8", "surrogateescape") + b"\n"
+    out = git(["cat-file", "--batch"], cwd, ask) if names else None
+    found, at = {}, 0
+    for name in names if out else []:
+        end = out.index(b"\n", at)
+        head = out[at:end].split(b" ")
+        at = end + 1
+        if len(head) == 3 and head[1] in (b"blob", b"tree", b"commit", b"tag") and head[2].isdigit():
+            size = int(head[2])
+            if head[1] == b"blob":
+                found[name] = out[at:at + size]
+            at += size + 1
+    return found
+
+
+def split(data):
+    """Bytes to lines. Only \\n ends a line, exactly like git."""
+    lines = data.decode("utf-8", "surrogateescape").split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
+
+
+def _same(lines, data):
+    return data is not None and [x.rstrip("\r") for x in split(data)] == [x.rstrip("\r") for x in lines]
+
+
+def find_tree(files, cwd, revs=()):
+    """Find where the new version of every changed file lives: a revision, "" for the work tree, or None.
+
+    A rename or a move is only safe if files outside the diff agree with it, so we must know the tree.
+    """
+    if not cwd or any(f["new"] and f["new_text"] is None for f in files if not f["opaque"]):
+        return None
+    known = [f for f in files if not f["opaque"]]
+    if len(revs) == 1 and ".." in revs[0]:
+        tries = [revs[0].split("..")[-1].lstrip(".") or "HEAD"]
+    elif len(revs) == 2:
+        tries = [revs[1]]
+    else:
+        tries = ["", "HEAD"]
+    for tree in tries:
+        if tree:
+            have = blobs([f"{tree}:{f['new'] or f['old']}" for f in known], cwd)
+        else:
+            have = {}
+            for f in known:
+                path = os.path.join(cwd, f["new"] or f["old"])
+                if os.path.isfile(path):
+                    with open(path, "rb") as handle:
+                        have[":" + (f["new"] or f["old"])] = handle.read()
+        if all(_same(f["new_text"], have.get(f"{tree}:{f['new']}")) if f["new"]
+               else f"{tree}:{f['old']}" not in have for f in known):
+            return tree
+    return None
+
+
+def mentions(names, tree, cwd, skip):
+    """Map name -> files outside `skip` that contain it as a whole word. None if git cannot tell."""
+    if tree is None or not names:
+        return None if tree is None else {}
+    args = ["grep", "-I", "-z", "-o", "-w", "-F", "--full-name", "-f", "-"]
+    args += [tree] if tree else ["--untracked"]
+    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True,
+                          input="\n".join(sorted(names)).encode() + b"\n")
+    if done.returncode > 1:
+        return None
+    found = {}
+    for row in done.stdout.decode("utf-8", "surrogateescape").split("\n"):
+        path, sep, name = row.partition("\0")
+        path = path[len(tree) + 1:] if tree else path
+        if sep and path not in skip:
+            found.setdefault(name, set()).add(path)
+    return found
