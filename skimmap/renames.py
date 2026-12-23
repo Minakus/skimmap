@@ -10,18 +10,24 @@ import re
 from difflib import SequenceMatcher
 
 from .braces import BRACES, SCRIPT, known_lines
-from .model import ext, fold, is_open, suspect, texts
-from .neutral import python_tree
+from .model import ext, fold, open_parts, suspect, texts
+from .neutral import fold_python, python_tree
 from .pyfacts import WORD, string_lines
 from .rename_facts import brace_objection, python_objection
 
 LANGS = SCRIPT | {".go", ".py"}
+FOUND_BY_NAME = re.compile(r"tests?(_|$|[A-Z])|Test|Benchmark|Example|Fuzz|setUp|tearDown|do_[A-Z]|visit_|on[A-Z_]|handle"
+                           r"|main$|init$|app$|application$")
 LIMIT = 250_000  # shortcut: larger runs get a faster, less careful pairing
 
 
 def _pairs(run):
+    for _, old, _, new in open_parts(run):
+        yield from _match(old, new)
+
+
+def _match(old, new):
     """Line pairs that are equal once every word is blanked out, matched so that most words agree."""
-    old, new = run["old"], run["new"]
     masks = [[WORD.sub("\0", t) for t in texts(side)] for side in (old, new)]
     if len(old) * len(new) > LIMIT:
         for a, b, size in SequenceMatcher(None, *masks, autojunk=False).get_matching_blocks():
@@ -55,7 +61,7 @@ def _candidates(files):
         if ext(file) not in LANGS or file["old_text"] is None or not file["old"] or not file["new"]:
             continue
         for run in file["runs"]:
-            for old, new in _pairs(run) if is_open(run["old"] + run["new"]) else ():
+            for old, new in _pairs(run):
                 for a, b in zip(WORD.findall(old["text"]), WORD.findall(new["text"])):
                     if a != b:
                         spots = found.setdefault(a, {}).setdefault(b, [])
@@ -73,8 +79,7 @@ def _bad_name(a, b):
         return "leading underscores change what a name means"
     if a.lstrip("_")[:1].isupper() != b.lstrip("_")[:1].isupper():
         return "the first letter changed case, which has a meaning in some languages"
-    if re.match(r"tests?(_|$|[A-Z])|Test|setUp|tearDown|do_[A-Z]|visit_|on[A-Z_]|handle", a) \
-            or re.match(r"tests?(_|$|[A-Z])|Test|setUp|tearDown|do_[A-Z]|visit_|on[A-Z_]|handle", b):
+    if FOUND_BY_NAME.match(a) or FOUND_BY_NAME.match(b):
         return "test runners and frameworks find names like this by themselves"
     return None
 
@@ -141,6 +146,10 @@ def _left_over(files, a, b, tree_known, outside):
             for no, line in enumerate(file[side + "_text"] or (), 1):
                 if name in line and name in WORD.findall(line):
                     return f"`{name}` {text} in {file[side]}:{no}"
+    was, now = (sum(WORD.findall(line).count(name) for file in files for line in file[side + "_text"] or () if name in line)
+                for side, name in (("old", a), ("new", b)))
+    if now < was:
+        return f"`{a}` stood in {was} places and `{b}` only in {now}"
     return None
 
 
@@ -157,7 +166,7 @@ def _apply(files, sure):
         else:
             inside = [set(range(known_lines(file[s]) + 1, len(file[s]) + 1)) for s in ("old_text", "new_text")]
         for run in file["runs"]:
-            for old, new in _pairs(run):
+            for old, new in list(_pairs(run)):
                 names = sorted(set(swap.findall(old["text"])))
                 renamed = swap.sub(lambda m: sure[m[0]][0], old["text"])
                 if names and renamed == new["text"] and old["no"] not in inside[0] and new["no"] not in inside[1]:
@@ -165,3 +174,7 @@ def _apply(files, sure):
                          [f"`{n}` is gone and `{sure[n][0]}` is new, in the whole repository" for n in names]
                          + [f"`{sure[n][0]}` is defined in {sure[n][1]}" for n in names]
                          + ["Nothing else on the line changed"])
+        if ext(file) == ".py" and any(swap.search(t) for t in file["old_text"]):
+            here = sorted({n for t in file["old_text"] for n in swap.findall(t)})
+            fold_python(file, lambda t: swap.sub(lambda m: sure[m[0]][0], t),
+                        ", ".join(f"`{n}` is now `{sure[n][0]}`" for n in here))

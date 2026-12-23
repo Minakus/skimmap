@@ -29,12 +29,14 @@ def _rows(file, runs):
     rows, at = _context(file, runs[0]["new_at"] - NEAR + 1, runs[0]["new_at"]), None
     for run in runs:
         rows += _context(file, at, run["new_at"]) if at else []
+        links = {}
         for x in run["old"] + run["new"]:
             if x["state"] == "folded" or x.get("moved"):
-                if rows and rows[-1].get("fold") is x["fold"] and rows[-1]["sign"] == "~":
-                    rows[-1]["count"] += 1
-                else:
-                    rows.append({"sign": "~", "fold": x["fold"], "count": 1, "line": None})
+                fold = x["fold"] or next(y["fold"] for side in x["moved"] for y in side if y["fold"])
+                if id(fold) not in links:
+                    links[id(fold)] = {"sign": "~", "fold": fold, "count": 0, "line": None}
+                    rows.append(links[id(fold)])
+                links[id(fold)]["count"] += x["state"] == "folded"
             else:
                 rows.append(_row(x["side"], x["text"], x["no"] if x["side"] == "-" else None,
                                  x["no"] if x["side"] == "+" else None, x))
@@ -73,7 +75,8 @@ def _reason(file, lines):
         return 2, "only removes code"
     if was and any(map(BRANCH.search, was + now)):
         return 2, "changes a condition, a loop or an exit"
-    if not was and file["old"] and not defs[1] and any(map(BRANCH.search, now)):
+    fresh = DEFINE.match(next((t for t in now if t.strip()), ""))
+    if not was and file["old"] and not fresh and any(map(BRANCH.search, now)):
         return 2, "adds a condition, a loop or an exit to existing code"
     return 4, "changes existing code" if was else "new code" if file["old"] else "new file"
 
@@ -94,9 +97,18 @@ def _groups(file):
     return groups
 
 
-def _where(file, line):
-    """The function or section git names above a line."""
-    return next((title for start, title in reversed(file["sections"]) if start <= line and title), "")
+def _where(stop):
+    """The definition a stop is in, found by walking up to a less indented one."""
+    line = stop["lines"][-1] if stop["lines"] else None
+    text = line and stop["file"]["old_text" if line["side"] == "-" else "new_text"]
+    if not text:
+        return ""
+    depth = len(line["text"]) - len(line["text"].lstrip())
+    for above in reversed(text[:line["no"] - 1]):
+        found = DEFINE.match(above)
+        if found and len(above) - len(above.lstrip()) < depth:
+            return found[1]
+    return ""
 
 
 def make_stops(files):
@@ -116,14 +128,14 @@ def make_stops(files):
                 seen = [x for x in old + new if x.get("moved")]
                 stops.append({"file": file, "at": at, "no": next((x["no"] for x in seen if x["side"] == "+"), new[0]["no"]),
                               "kind": 1, "why": seen[0]["why"], "rows": _moved_rows(old, new), "lines": seen})
-        if file["notes"] and not any(s["file"] is file for s in stops) and (file["opaque"] or "mode" in file["notes"][-1]):
-            stops.append({"file": file, "at": at, "no": 0, "kind": 1 if file["opaque"] else 2,
+        if file["notes"] and not any(s["file"] is file for s in stops) and (file["opaque"] or not file["runs"]):
+            stops.append({"file": file, "at": at, "no": 0, "kind": 1 if file["opaque"] else 2 if "mode" in file["notes"][-1] else 4,
                           "why": "; ".join(file["notes"]), "rows": [], "lines": []})
     _callers(stops)
     stops.sort(key=lambda s: (s["kind"], s["at"], s["no"]))
     for number, stop in enumerate(stops, 1):
         stop["number"] = number
-        stop["where"] = _where(stop["file"], stop["no"])
+        stop["where"] = _where(stop)
     shown = [id(row["line"]) for s in stops for row in s["rows"] if row["line"]]
     wanted = {id(x) for f in files for r in f["runs"] for x in r["old"] + r["new"] if x["state"] != "folded"}
     if len(shown) != len(set(shown)) or set(shown) != wanted:

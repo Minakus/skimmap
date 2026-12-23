@@ -138,7 +138,7 @@ def _go(_, old_file, new_file, body, checks):
 
 def _script(name, old_file, new_file, body, checks):
     paths, text = (old_file["old"], new_file["new"]), "\n".join(body)
-    modes = [{x.strip(" ;") for x in f if re.match(r"['\"]use ", x)} for f in (old_file["old_text"], new_file["new_text"])]
+    modes = [{x.strip(" ;") if x[0] in "'\"" else "module" for x in f if re.match(r"['\"]use |import\b|export\b", x)} for f in (old_file["old_text"], new_file["new_text"])]
     if posixpath.splitext(paths[0])[1] != posixpath.splitext(paths[1])[1] or PLACE.search(text) or modes[0] != modes[1]:
         return "it depends on the file it lives in", []
     was, now = _declared(paths[0], old_file["old_text"]), _declared(paths[1], new_file["new_text"])

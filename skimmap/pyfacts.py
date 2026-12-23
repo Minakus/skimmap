@@ -8,7 +8,7 @@ from .neutral import python_tree
 SAFE_DECORATORS = {"staticmethod", "classmethod", "property", "dataclass", "abstractmethod", "lru_cache",
                    "cache", "cached_property", "wraps", "contextmanager", "overload", "final", "override"}
 PLAIN_BASES = {"object", "ABC", "Exception", "ValueError", "TypeError", "RuntimeError", "KeyError",
-               "LookupError", "OSError", "Protocol"}
+               "LookupError", "OSError", "Protocol", "NamedTuple", "TypedDict", "Enum", "IntEnum", "StrEnum"}
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 DEFS = (*FUNCTIONS, ast.ClassDef)
 SCOPES = (*DEFS, ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)

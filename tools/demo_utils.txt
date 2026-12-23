@@ -1,0 +1,205 @@
+def to_cents(amount):
+    """12.5 -> 1250, rounded half up like the bank does."""
+    value = Decimal(str(amount)) * 100
+    return int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def from_cents(cents):
+    """1250 -> "12.50"."""
+    sign = "-" if cents < 0 else ""
+    whole, part = divmod(abs(cents), 100)
+    return f"{sign}{whole}.{part:02d}"
+
+
+def split_evenly(cents, people):
+    """Split a bill so that the parts add up to the whole again."""
+    if people < 1:
+        raise ValueError("at least one person has to pay")
+    base, extra = divmod(cents, people)
+    return [base + 1 if n < extra else base for n in range(people)]
+
+
+def add_tax(cents, rate):
+    """Price with tax. The rate is a percentage."""
+    if rate < 0:
+        raise ValueError("a tax rate cannot be negative")
+    tax = (cents * rate + 50) // 100
+    return cents + tax
+
+
+def refund_amount(paid, used_days, period_days):
+    """Give back the unused part of a subscription."""
+    if used_days >= period_days:
+        return 0
+    unused = period_days - used_days
+    share = paid * unused // period_days
+    return max(0, share - REFUND_FEE)
+
+
+def apply_coupon(cents, coupon):
+    """Take a coupon off a price, never below zero."""
+    if not coupon:
+        return cents
+    if coupon["kind"] == "percent":
+        off = cents * coupon["value"] // 100
+    elif coupon["kind"] == "fixed":
+        off = coupon["value"]
+    else:
+        raise ValueError(f"unknown coupon kind: {coupon['kind']}")
+    return max(0, cents - off)
+
+
+def shipping_cost(weight_grams, country):
+    """Flat steps by weight; other countries pay double."""
+    if weight_grams <= 500:
+        cost = 390
+    elif weight_grams <= 2000:
+        cost = 590
+    else:
+        cost = 990
+    return cost if country == HOME_COUNTRY else cost * 2
+
+
+def order_total(items, coupon=None):
+    """Sum the rows, then the coupon, then the tax."""
+    net = 0
+    for item in items:
+        net += item["price"] * item["count"]
+    net = apply_coupon(net, coupon)
+    return add_tax(net, TAX_RATE)
+=====
+def parse_day(text):
+    """Read 2024-03-09 or 09.03.2024."""
+    text = text.strip()
+    if re.fullmatch(r"\d{4}-\d\d-\d\d", text):
+        return date.fromisoformat(text)
+    found = re.fullmatch(r"(\d\d)\.(\d\d)\.(\d{4})", text)
+    if not found:
+        raise ValueError(f"not a date: {text!r}")
+    day, month, year = map(int, found.groups())
+    return date(year, month, day)
+
+
+def add_months(day, months):
+    """Same day some months later, or the last day of a shorter month."""
+    index = day.year * 12 + day.month - 1 + months
+    year, month = divmod(index, 12)
+    last = monthrange(year, month + 1)[1]
+    return date(year, month + 1, min(day.day, last))
+
+
+def next_renewal(started, today):
+    """First monthly renewal that is not in the past."""
+    months = 0
+    renewal = started
+    while renewal < today:
+        months += 1
+        renewal = add_months(started, months)
+    return renewal
+
+
+def is_workday(day):
+    """Monday to Friday, without the public holidays we know of."""
+    if day.weekday() >= 5:
+        return False
+    return (day.month, day.day) not in ((1, 1), (5, 1), (12, 25), (12, 26))
+
+
+def delivery_day(ordered, days=2):
+    """Count workdays only."""
+    day = ordered
+    left = days
+    while left > 0:
+        day += timedelta(days=1)
+        if is_workday(day):
+            left -= 1
+    return day
+
+
+def age_in_days(day, today):
+    """Whole days since a date, zero for dates in the future."""
+    gap = (today - day).days
+    return gap if gap > 0 else 0
+
+
+def due_state(due, today):
+    """Tell how urgent an invoice is."""
+    late = (today - due).days
+    if late <= 0:
+        return "open"
+    if late <= 14:
+        return "reminder"
+    return "final notice"
+
+
+def week_label(day):
+    """2024-03-09 -> "2024-W10"."""
+    year, week, _ = day.isocalendar()
+    return f"{year}-W{week:02d}"
+=====
+def slug(title):
+    """Make a title safe for a web address."""
+    plain = normalize("NFKD", title).encode("ascii", "ignore").decode()
+    words = re.findall(r"[a-z0-9]+", plain.lower())
+    return "-".join(words) or "untitled"
+
+
+def shorten(text, limit=80):
+    """Cut at a word and add dots."""
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 3].rsplit(" ", 1)[0]
+    return cut.rstrip(",.;: ") + "..."
+
+
+def mask_email(address):
+    """sam@example.com -> s**@example.com."""
+    name, at, host = address.partition("@")
+    if not at or not name:
+        return "hidden"
+    return name[0] + "*" * (len(name) - 1) + at + host
+
+
+def clean_phone(text):
+    """Keep digits and one leading plus."""
+    digits = re.sub(r"\D", "", text)
+    if len(digits) < 6:
+        raise ValueError("too short for a phone number")
+    return "+" + digits if text.strip().startswith("+") else digits
+
+
+def initials(name):
+    """Ada Mary Example -> AE."""
+    parts = name.split()
+    if not parts:
+        return "?"
+    if len(parts) == 1:
+        return parts[0][0].upper()
+    return (parts[0][0] + parts[-1][0]).upper()
+
+
+def table(rows, gap=2):
+    """Line up columns for a plain text e-mail."""
+    if not rows:
+        return ""
+    widths = [max(len(str(cell)) for cell in column) for column in zip(*rows)]
+    out = []
+    for row in rows:
+        cells = [str(cell).ljust(width) for cell, width in zip(row, widths)]
+        out.append((" " * gap).join(cells).rstrip())
+    return "\n".join(out)
+
+
+def plural(count, word, many=None):
+    """1 item, 2 items."""
+    if count == 1:
+        return f"1 {word}"
+    return f"{count} {many or word + 's'}"
+
+
+def quote_csv(value):
+    """Quote a cell only when it needs it."""
+    text = str(value)
+    if any(sign in text for sign in ',"\n'):
+        return '"' + text.replace('"', '""') + '"'
+    return text

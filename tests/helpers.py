@@ -1,6 +1,11 @@
 # Author: Minakus
 """Build a small git repository, change it, and run skimmap on the change."""
+import atexit
+import shutil
 import subprocess
+import tempfile
+from functools import lru_cache
+from pathlib import Path
 
 from skimmap import gitio
 from skimmap.cli import build
@@ -21,11 +26,19 @@ def write(folder, files):
         path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8", "surrogateescape"))
 
 
+@lru_cache(maxsize=None)
+def blank_repo():
+    """One empty repository per test run; copying it is faster than calling git init again."""
+    folder = Path(tempfile.mkdtemp())
+    run_git(folder, "init", "-q", "-b", "main", "--template=")
+    with open(folder / ".git" / "config", "a", encoding="utf-8") as handle:
+        handle.write("[user]\n\tname = Test\n\temail = test@example.com\n[core]\n\tautocrlf = false\n[gc]\n\tauto = 0\n")
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    return folder
+
+
 def start(folder, files):
-    run_git(folder, "init", "-q", "-b", "main")
-    run_git(folder, "config", "user.name", "Test")
-    run_git(folder, "config", "user.email", "test@example.com")
-    run_git(folder, "config", "core.autocrlf", "false")
+    shutil.copytree(blank_repo() / ".git", folder / ".git")
     write(folder, files)
     run_git(folder, "add", "-A")
     run_git(folder, "commit", "-q", "-m", "before")

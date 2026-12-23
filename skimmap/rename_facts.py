@@ -143,9 +143,10 @@ def brace_objection(file, side, name, files, _):
                 return where, f"it is imported from or exported to code outside this diff ({spot})", True
             uses += 1
             continue
-        if re.search(r"\.\s*" + word + "|" + word + r"\s*\??:(?!=)", code):
+        if re.search(r"\.\s*" + word + "|" + word + r"\s*\??:(?!=)|\s" + word + r"=[{\"']", line):
             return where, f"it is used as a property or a key ({spot})", True
-        if re.search(r"[{,]\s*" + word + r"\s*[,}]|^\s*" + word + r"\s*,?\s*$", code):
+        if re.search(r"[{,]\s*" + word + r"\s*(?:[,}]|=(?!=))|^\s*" + word + r"\s*(?:=[^=].*)?,?\s*$"
+                     r"|^\s*(?:(?:async|get|set|static)\s+|\*)*" + word + r"\s*\([^)]*\)\s*\{", code):
             return where, f"it may be a key in short form ({spot})", True
         if re.search(r"func\s+\([^)]*\)\s*" + word, code):
             return where, f"it is a method that an interface may ask for ({spot})", True

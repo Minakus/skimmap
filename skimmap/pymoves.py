@@ -9,10 +9,11 @@ import builtins
 import posixpath
 
 from .neutral import python_tree
-from .pyfacts import DEFS, bindings, eager, loads, locals_of, odd_decorators, top
+from .pyfacts import DEFS, PLAIN_BASES, bindings, eager, loads, locals_of, odd_decorators, tail, top
 
 MODULE_BOUND = {"__name__", "__file__", "__package__", "__doc__", "__spec__", "__path__", "globals", "locals",
                 "vars", "eval", "exec", "dir", "__import__"}
+EMPTY = ast.dump(ast.parse("def f(): pass").body[0].args)
 
 
 def python_blocks(lines):
@@ -93,6 +94,8 @@ def python_doubt(name, old_file, new_file, old_trees, new_trees, moved):
         return f"`{name}` is defined more than once in the file", []
     if odd_decorators(node):
         return f"its decorator `{odd_decorators(node)[0]}` runs at import, so order or place may matter", []
+    if isinstance(node, ast.ClassDef) and (node.keywords or not {tail(b) for b in node.bases} <= PLAIN_BASES):
+        return "its base class may keep a list of the classes built on it", []
     if isinstance(node, ast.ClassDef) and any(isinstance(x, ast.Call) for part in node.body
                                               if not isinstance(part, DEFS) for x in ast.walk(part)):
         return "its class body calls something at import, so order or place may matter", []
@@ -115,6 +118,9 @@ def _runs_now(part):
 def _elsewhere(name, old_node, node, files, binds, trees, moved):
     """The extra checks for a move from one file to another."""
     (old_file, new_file), (was, now), same = files, binds, []
+    if name.lower().startswith("test"):
+        if not posixpath.basename(new_file["new"]).startswith("test_") or getattr(node, "args", None) and ast.dump(node.args) != EMPTY:
+            return "a test may not be found there, or may get other fixtures", []
     futures = [sorted(a.name for x in t.body if isinstance(x, ast.ImportFrom) and x.module == "__future__"
                       for a in x.names) for t in (trees[0][old_file["old"]], trees[1][new_file["new"]])]
     if futures[0] != futures[1]:
@@ -123,7 +129,8 @@ def _elsewhere(name, old_node, node, files, binds, trees, moved):
         return "one of the files uses `import *`", []
     if any(isinstance(x, ast.ImportFrom) and x.level for x in ast.walk(node)):
         return "it contains a relative import", []
-    for used in sorted(loads(old_node) - locals_of(old_node) - {name}):
+    at_import = set().union(*map(loads, eager(old_node)), set())
+    for used in sorted((loads(old_node) - locals_of(old_node) | at_import) - {name}):
         if used in MODULE_BOUND:
             return f"it uses `{used}`, which depends on the module", []
         if used not in was and used not in now:

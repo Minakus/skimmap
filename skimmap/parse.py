@@ -6,7 +6,7 @@ of three states: "read", "suspect" or "folded". They all start as "read".
 """
 import re
 
-HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)")
+HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 ESCAPE = re.compile(rb'\\([0-7]{3}|.)', re.S)
 LETTERS = {b"n": b"\n", b"t": b"\t", b"r": b"\r", b"a": b"\a", b"b": b"\b", b"f": b"\f", b"v": b"\v"}
 
@@ -40,7 +40,7 @@ def _new_file(head):
     middle = len(half) // 2  # "a/x b/x": both halves are equal unless the file was renamed
     name = _path(half[:middle]) if half[2:middle] == half[middle + 3:] else None
     return {"old": name, "new": name, "old_text": None, "new_text": None, "runs": [], "context": {},
-            "notes": [], "opaque": False, "old_blob": None, "sections": []}
+            "notes": [], "opaque": False, "old_blob": None}
 
 
 def parse(data):
@@ -57,12 +57,20 @@ def parse(data):
         elif row.startswith(("diff --cc ", "diff --combined ")):
             raise ValueError("this is a combined merge diff; compare two commits instead, "
                              "for example main...HEAD")
+        elif row.startswith("Submodule "):  # diff.submodule=log prints this instead of a diff
+            file = _new_file("diff --git a/- b/-")
+            file.update(old=row.split()[1], new=row.split()[1], opaque=True, notes=[row.strip()])
+            files.append(file)
         elif file is None:
             continue
         elif row.startswith("@@ "):
             at = _hunk(file, rows, at - 1)
         else:
             _header(file, row.rstrip("\r"))
+    for file in files:
+        if not file["runs"] and not file["notes"]:
+            file["notes"].append("empty file added" if not file["old"] else "empty file removed" if not file["new"] else
+                                 "listed by git without a visible change")
     if not files and any(r.strip() for r in rows):
         raise ValueError("no `diff --git` header found; is this the output of `git diff`?")
     return files
@@ -109,7 +117,6 @@ def _hunk(file, rows, at):
     old, new = int(found[1]), int(found[3])
     left, right = int(found[2] or 1), int(found[4] or 1)
     old, new = old + (left == 0), new + (right == 0)  # git counts "after line N" for empty sides
-    file["sections"].append((new, found[5].strip()))
     run, last = None, None
     while left > 0 or right > 0:
         at += 1

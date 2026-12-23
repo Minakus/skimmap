@@ -12,11 +12,12 @@ import re
 import tokenize
 import warnings
 
-from .model import ext, fold, is_open, splice, suspect, texts
+from .model import ext, fold, open_parts, splice, suspect, texts
 
 BUDGET = 400  # shortcut: parses per file; runs left over stay visible, raise it if big reformats need it
 TOOL = re.compile(r"#!|# ///|coding[:=]|type:|noqa|pragma|pylint|fmt:|isort|nosec|pyright|mypy|ruff|flake8"
-                  r"|yapf|black|nopep8|nosonar|cython|distutils|language_level|region|%%|ty:|codespell", re.I)
+                  r"|yapf|black|nopep8|nosonar|cython|distutils|language_level|region|%%|ty:|codespell|pyre|pytype|nosem|lgtm"
+                  r"|codeql|skipcq|noinspection|sourcery|no.?cover|[:\[-]\s*(?:ignore|allow|disable|enable|skip)", re.I)
 CANNOT_PARSE = (SyntaxError, ValueError, RecursionError, MemoryError)
 
 
@@ -59,59 +60,73 @@ def python_comments(lines):
     return found
 
 
-def neutral_runs(file, form):
-    """The runs that can be applied to the old file and removed from the new one without a trace."""
-    old, new = file["old_text"], file["new_text"]
+def neutral_parts(file, form, rename=None):
+    """The parts of the diff that can be applied to the old file and removed from the new one without a trace.
+
+    A part is (old position, old lines, new position, new lines). `rename` maps old text to new names first.
+    """
+    def was(lines):
+        return [rename(t) for t in texts(lines)] if rename else texts(lines)
+
+    old, new = [rename(t) for t in file["old_text"]] if rename else file["old_text"], file["new_text"]
     want_old, want_new, left = form(old), form(new), [BUDGET]
     if want_old is None or want_new is None:
         return []
 
-    def same(runs):
+    def same(parts):
         left[0] -= 2
-        return (form(splice(old, [(r["old_at"], len(r["old"]), texts(r["new"])) for r in runs])) == want_old
-                and form(splice(new, [(r["new_at"], len(r["new"]), texts(r["old"])) for r in runs])) == want_new)
+        return (form(splice(old, [(at, len(a), texts(b)) for at, a, _, b in parts])) == want_old
+                and form(splice(new, [(at, len(b), was(a)) for _, a, at, b in parts])) == want_new)
 
-    def search(runs):
-        if not runs or left[0] <= 0:
+    def search(parts):
+        if not parts or left[0] <= 0:
             return []
-        if same(runs):
-            return runs
-        half = len(runs) // 2
-        return search(runs[:half]) + search(runs[half:]) if half else []
+        if same(parts):
+            return parts
+        if len(parts) == 1:
+            i, a, j, b = parts[0]
+            half = len(a) // 2
+            if len(a) != len(b) or not half:
+                return []
+            return search([(i, a[:half], j, b[:half])]) + search([(i + half, a[half:], j + half, b[half:])])
+        half = len(parts) // 2
+        return search(parts[:half]) + search(parts[half:])
 
-    kept = search([r for r in file["runs"] if is_open(r["old"] + r["new"])])
+    kept = search([part for run in file["runs"] for part in open_parts(run)])
     return kept if same(kept) else []
 
 
 def fold_neutral(files):
     for file in files:
-        kind = ext(file)
         if file["old_text"] is None or not file["old"] or not file["new"]:
             continue
-        if kind == ".json":
-            for run in neutral_runs(file, json_form):
-                fold(run["old"] + run["new"], "format", "Same JSON data, different layout",
+        if ext(file) == ".json":
+            for _, old, _, new in neutral_parts(file, json_form):
+                fold(old + new, "format", "Same JSON data, different layout",
                      ["The old file with only the folded lines applied parses to the same data",
                       "Key order, repeated keys and number spelling were compared too"])
-        elif kind in (".py", ".pyi"):
-            _fold_python(file)
+        elif ext(file) in (".py", ".pyi"):
+            fold_python(file)
 
 
-def _fold_python(file):
+def fold_python(file, rename=None, names=""):
+    """Fold what leaves the syntax tree alone. With `rename`, names that were safely renamed count as equal."""
     old_notes, new_notes = python_comments(file["old_text"]), python_comments(file["new_text"])
     if old_notes is None or new_notes is None:
         return
     script = any(x.startswith("# ///") for x in file["old_text"] + file["new_text"])
-    for run in neutral_runs(file, python_form):
-        was = [old_notes[x["no"]] for x in run["old"] if x["no"] in old_notes]
-        now = [new_notes[x["no"]] for x in run["new"] if x["no"] in new_notes]
-        lines = run["old"] + run["new"]
-        tree = "The old file with only the folded lines applied has the same syntax tree"
-        back = "The new file with only the folded lines undone has the same syntax tree"
+    checks = ["The old file with only the folded lines applied has the same syntax tree",
+              "The new file with only the folded lines undone has the same syntax tree"]
+    for _, old, _, new in neutral_parts(file, python_form, rename):
+        was = [old_notes[x["no"]] for x in old if x["no"] in old_notes]
+        now = [new_notes[x["no"]] for x in new if x["no"] in new_notes]
         if any(TOOL.search(note) for note in was + now) or (script and was != now):
-            suspect(lines, "This comment may be an instruction to a tool, not just text")
+            suspect(old + new, "This comment may be an instruction to a tool, not just text")
+        elif rename:
+            also = "the layout" if [rename(note) for note in was] == now else "a comment"
+            fold(old + new, "rename", f"{names}, and {also} changed", checks)
         elif was == now:
-            fold(lines, "format", "Same Python code, different layout", [tree, back, "No comment changed"])
+            fold(old + new, "format", "Same Python code, different layout", [*checks, "No comment changed"])
         else:
-            fold(lines, "comment", "Only comments differ",
-                 [tree, back, "No comment looks like a tool instruction (noqa, type:, pragma, ...)"])
+            fold(old + new, "comment", "Only comments differ",
+                 [*checks, "No comment looks like a tool instruction (noqa, type:, pragma, ...)"])

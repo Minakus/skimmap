@@ -4,7 +4,7 @@ import os
 import subprocess
 
 DIFF = ["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
-        "--full-index", "-M", "--src-prefix=a/", "--dst-prefix=b/"]
+        "--full-index", "-M", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/"]
 
 
 def git(args, cwd=None, stdin=None):
