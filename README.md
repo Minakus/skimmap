@@ -56,8 +56,8 @@ then code that uses those definitions, then the rest, then tests and documentati
 
 That is the only question that matters for a tool like this, so it is what the tests are about. Each planted bug is a
 change that looks boring and is not: one flipped sign in a moved function, a moved function that now reads another
-constant, a condition edited in the middle of a rename. 91 of them come from two rounds of an independent
-review that got them folded in earlier versions. "Honest changes" are everyday edits that must still fold.
+constant, a condition edited in the middle of a rename. 91 of them were written by an AI model told to break skimmap, in two
+rounds; most of those got past an earlier version. "Honest changes" are everyday edits that must still fold.
 
 <!-- python tools/scoreboard.py -->
 | Imitates | Bugs planted | Bugs folded away | Honest changes | Their lines folded |

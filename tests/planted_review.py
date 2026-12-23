@@ -1,5 +1,5 @@
 # Author: Minakus
-"""Renames, layout and comments that an independent reviewer got folded in an early version. Same format as planted_cases.py."""
+"""Renames, layout and comments from a red-team review; most of them were folded in an early version. Same format as planted_cases.py."""
 
 BUGS = [
     ('rename', 'class __name__', {

@@ -1,5 +1,5 @@
 # Author: Minakus
-"""What the second round of the independent review got folded. Same format as planted_cases.py."""
+"""The second round of the red-team review. Same format as planted_cases.py."""
 
 BUGS = [
     ('moved', "JS old file's arrow fn still calls it, no import", {

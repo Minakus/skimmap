@@ -1,5 +1,5 @@
 # Author: Minakus
-"""Moves that an independent reviewer got folded in an early version. Same format as planted_cases.py."""
+"""Moves from a red-team review; most of them were folded in an early version. Same format as planted_cases.py."""
 
 BUGS = [
     ('moved', 'moved below main guard', {
