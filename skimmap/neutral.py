@@ -15,8 +15,8 @@ import warnings
 from .model import ext, fold, open_parts, splice, suspect, texts
 
 BUDGET = 400  # shortcut: parses per file; runs left over stay visible, raise it if big reformats need it
-TOOL = re.compile(r"#!|# ///|coding[:=]|type:|noqa|pragma|pylint|fmt:|isort|nosec|\bpyright|mypy|ruff|flake8"
-                  r"|yapf|black|nopep8|nosonar|cython|distutils|language_level|region|%%|ty:|codespell|pyre|pytype|nosem|lgtm"
+TOOL = re.compile(r"#!|# ///|coding[:=]|type:|noqa|pragma|fmt:|nosec|nopep8|nosonar|cython|distutils"
+                  r"|\b(?:pylint|isort|pyright|mypy|ruff|flake8|yapf|black|ty|codespell)\s*:|language_level|^#\s*(?:end)?region\b|%%|pyre|pytype|nosem|lgtm"
                   r"|^#\s*(?:(?-i:MAGIC|COMMAND|DBTITLE)|databricks|[!%+])|codeql|skipcq|noinspection|sourcery|airflow|\bdag\b|no.?cover|[:\[-]\s*(?:ignore|allow|disable|enable|skip)", re.I)
 CANNOT_PARSE = (SyntaxError, ValueError, RecursionError, MemoryError)
 

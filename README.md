@@ -39,7 +39,7 @@ A line is folded only when skimmap can show why. One click on a fold gives the r
 | Fold | Languages | What has to be true |
 |---|---|---|
 | Moved code | Python, JavaScript, TypeScript, Go | A whole top-level function or class, removed once and added once. Every outside name it uses leads to the same definition in the new place. If a few lines were edited on the way, those lines are shown as **suspect**. |
-| Renamed | Python, JavaScript, TypeScript, Go | Every `a` became `b`, `a` is gone from the whole repository, `b` did not exist before, and the definition is in the diff. |
+| Renamed | Python, JavaScript, TypeScript, Go | Every `a` became `b`, `a` is gone from the whole repository, `b` did not exist before, and the definition is in the diff. Functions, classes and variables only: public methods, fields and keys stay visible, because other code may find them by name. |
 | Formatting only | Python, JSON | The file with only the folded lines applied parses to the same tree. |
 | Formatting only | JavaScript, TypeScript, Go, Java, C, C++ | Only the space at the start or end of a line differs, outside any string that spans lines. |
 | Comments only | Python; `//` comments elsewhere | Nothing but comments differs, and none of them talks to a tool (`noqa`, `type:`, `eslint-disable`, `go:build`, ...). |
@@ -56,16 +56,25 @@ then code that uses those definitions, then the rest, then tests and documentati
 
 That is the only question that matters for a tool like this, so it is what the tests are about. Each planted bug is a
 change that looks boring and is not: one flipped sign in a moved function, a moved function that now reads another
-constant, a condition edited in the middle of a rename.
+constant, a condition edited in the middle of a rename. 91 of them come from two rounds of an independent
+review that got them folded in earlier versions. "Honest changes" are everyday edits that must still fold.
 
 <!-- python tools/scoreboard.py -->
-SCOREBOARD
+| Imitates | Bugs planted | Bugs folded away | Honest changes | Their lines folded |
+|---|---:|---:|---:|---:|
+| Moved code | 75 | 0 | 21 | 91% |
+| Renamed | 48 | 0 | 16 | 98% |
+| Formatting only | 19 | 0 | 6 | 100% |
+| Comments only | 19 | 0 | 2 | 100% |
+| Lock files | 4 | 0 | 1 | 75% |
+| Generated files | 2 | 0 | 1 | 50% |
+| **Total** | **167** | **0** | **47** | **92%** |
 
 A second test takes changes that fold completely, changes one random word in a folded line, and checks that the line comes
-back into view: 40 tries for each of FUZZ changes, with a fixed seed.
+back into view: 40 tries for each of 11 changes, with a fixed seed.
 
-Read these numbers for what they are. The author wrote both the rules and the planted bugs. They show that known tricks
-are caught, not that no trick is left. If you find one, [it is the most useful issue you can open](CONTRIBUTING.md).
+Read these numbers for what they are. Every bug in the table was known when the rules were last changed. They show that
+known tricks are caught, not that no trick is left. If you find one, [it is the most useful issue you can open](CONTRIBUTING.md).
 
 Two safety nets do not depend on the rules being right. Folded lines are never dropped: all of them are listed at the end
 of the page. And the program stops with an error if the visible and folded lines do not add up to the whole diff.
@@ -76,13 +85,16 @@ of the page. And the program stops with an error if the visible and folded lines
   good, or whether someone edited a generated file by hand while its source changed too. The page labels these folds.
 - **Names that are looked up while the program runs.** If code builds the string `"get_" + name`, or a framework finds
   functions by name, a rename can break it. skimmap refuses to fold the cases it knows (strings, decorators, keyword
-  arguments, `getattr`, test names, class fields), but it cannot know every framework.
+  arguments, `getattr`, test names, class fields), but it cannot know every framework. A renamed class also has another
+  `__name__`, which matters if files outside the diff log or store it.
 - **Comments can lie.** A comment that no longer matches the code is still "comments only".
 - **It judges lines, not design.** A perfect move can still be a bad idea.
 - **Imports are not followed all the way.** A move can create a circular import. That fails loudly, but not in this page.
 - **It shows too much rather than too little.** A new function is new code, and you have to read it. A diff of mostly new
   code will say something like "Read 1,150 of 1,200 lines", and that is the honest answer.
-- **It compares two versions, not the way between them.** The files outside the diff are only searched for names.
+- **A piped diff has no commit in it.** To check the files outside the diff, skimmap uses your working copy if it matches the
+  diff, or else `HEAD`. For an older commit, name the commits instead: `python -m skimmap abc123^!`. The page says which
+  files it used.
 
 ## Compared with other tools
 

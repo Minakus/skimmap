@@ -2,11 +2,14 @@
 """The promise: a bug hidden in a boring change is never folded. The honest twin of that change is."""
 import pytest
 from helpers import compare, folded, rules, visible
+from honest_review import HONEST as EVERYDAY
 from planted_cases import BUGS, HONEST
 from planted_review import BUGS as MORE
 from planted_review_moves import BUGS as MOVES
+from planted_review_two import BUGS as ROUND_TWO
 
-BUGS = BUGS + MORE + MOVES
+BUGS = BUGS + MORE + MOVES + ROUND_TWO
+HONEST = HONEST + EVERYDAY
 
 
 def names(cases):

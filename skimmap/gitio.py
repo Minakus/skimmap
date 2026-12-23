@@ -1,10 +1,11 @@
 # Author: Minakus
 """Everything that talks to git. Read-only: diff, cat-file, grep."""
 import os
+import re
 import subprocess
 
 DIFF = ["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
-        "--full-index", "-M", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/"]
+        "--full-index", "-M", "--submodule=short", "--ignore-submodules=none", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/"]
 
 
 def git(args, cwd=None, stdin=None):
@@ -65,7 +66,9 @@ def find_tree(files, cwd, revs=()):
     if not cwd or any(f["new"] and f["new_text"] is None for f in files if not f["opaque"]):
         return None
     known = [f for f in files if not f["opaque"]]
-    if len(revs) == 1 and ".." in revs[0]:
+    if len(revs) == 1 and re.search(r"\^!$|\^-\d*$", revs[0]):
+        tries = [re.sub(r"\^(!|-\d*)$", "", revs[0])]
+    elif len(revs) == 1 and ".." in revs[0]:
         tries = [revs[0].split("..")[-1].lstrip(".") or "HEAD"]
     elif len(revs) == 2:
         tries = [revs[1]]
@@ -91,16 +94,19 @@ def mentions(names, tree, cwd, skip):
     """Map name -> files outside `skip` that contain it as a whole word. None if git cannot tell."""
     if tree is None or not names:
         return None if tree is None else {}
-    args = ["grep", "-I", "-z", "-o", "-w", "-E", "--full-name", "-f", "-"]
+    args = ["grep", "-a", "-z", "-o", "-w", "-E", "--full-name", "--no-line-number", "--no-column", "--no-color",
+            "--no-recurse-submodules", "-f", "-"]
     args += [tree] if tree else ["--untracked"]
     done = subprocess.run(["git", *args], cwd=cwd, capture_output=True,
-                          input="|".join(sorted(names)).replace("$", "\\$").encode() + b"\n")  # one pattern: many are slow
+                          input="|".join(re.sub(r"([][.^$*+?(){}|\\])", r"\\\1", n) for n in sorted(names)).encode() + b"\n")
     if done.returncode > 1:
         return None
     found = {}
     for row in done.stdout.decode("utf-8", "surrogateescape").split("\n"):
         path, sep, name = row.partition("\0")
         path = path[len(tree) + 1:] if tree else path
+        if sep and name not in names:
+            return None  # an unknown setting changed the output, so nothing in it can be trusted
         if sep and path not in skip:
             found.setdefault(name, set()).add(path)
     return found

@@ -14,9 +14,17 @@ DECLARE = re.compile(r"(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s
                      r"(const|let|var|function\s*\*?|class|type|interface|enum|namespace)\s+" + NAME)
 FIXED = re.compile(r"(?:type|interface) .*|const " + NAME + r"(?:: \w+)? = (?:-?[\d.]+|'[^'\\]*'|\"[^\"\\]*\"|true|false|null);?", re.S)
 FROM = re.compile(r"import\s+(?:type\s+)?(.*?)\s*from\s*['\"]([^'\"]+)['\"]", re.S)
+REQUIRE = re.compile(r"const\s+(?:" + NAME + r"|\{([^{}=]*)\})\s*=\s*require\(\s*['\"]([^'\"]+)['\"]\s*\);?")
+KEYWORDS = set("as async await break case catch const continue debugger default delete do else export extends finally for from"
+               " function if import in instanceof let new of return static super switch throw try typeof var void while with yield"
+               " true false null undefined".split())
 WORDS = re.compile(r"(?:(?<![\w$.])|(?<=\.\.\.))[A-Za-z_$][\w$]*")
 BINDS = re.compile(r"\b(?:var|function\s*\*?|class)\s+([A-Za-z_$][\w$]*)|([A-Za-z_$][\w$]*)\s*=(?![=>])")
 PLACE = re.compile(r"\bthis\b|\barguments\b|import\.meta|__dirname|__filename|\brequire\s*\(|\bimport\s*\(|['\"`]\.\.?/")
+
+
+def js_words(text):
+    return set(WORDS.findall(text)) - KEYWORDS
 
 
 def chunks(lines):
@@ -30,13 +38,18 @@ def chunks(lines):
     return [re.sub(r"^export (?=const|function|async|type|interface)", "", c.rstrip()) for c in out]
 
 
-def _imports(path, found):
-    """Yield (local word, description) for one import statement."""
-    place = found[2]
+def _place(path, place):
+    """An import path without the extension, seen from the root of the repository."""
     if place.startswith("."):
         place = posixpath.normpath(posixpath.join(posixpath.dirname(path), place))
         stem, tail = posixpath.splitext(place)
         place = stem if tail in SCRIPT else place
+    return place
+
+
+def imported(path, found):
+    """Yield (local word, description) for one import statement."""
+    place = _place(path, found[2])
     for part in ",".join(re.findall(r"\{(.*?)\}", found[1], re.S)).split(","):
         if part.strip():
             yield part.split()[-1], ("import", place, part.split(" as ")[0].strip())
@@ -54,10 +67,16 @@ def declared(path, lines):
 def _declared(path, lines):
     found = {}
     for chunk in chunks(lines):
-        source, plain = FROM.match(chunk), DECLARE.match(chunk)
+        source, plain, require = FROM.match(chunk), DECLARE.match(chunk), REQUIRE.fullmatch(chunk)
         if source:
-            for word, what in _imports(path, source):
+            for word, what in imported(path, source):
                 found.setdefault(word, []).append(what)
+        elif require:
+            place = _place(path, require[3])
+            for part in [require[1] + ":*"] if require[1] else filter(str.strip, require[2].split(",")):
+                wanted, _, word = part.partition(":") if require[2] else (require[1], "", "*")
+                found.setdefault((word if require[2] and word else wanted).strip(), []).append(
+                    ("import", place, wanted.strip() if require[2] else "require"))
         elif plain and plain[1].startswith("function") and chunk.endswith("}"):
             found.setdefault(plain[2], []).append(("function", chunk))
         elif plain and FIXED.fullmatch(chunk):
@@ -65,26 +84,42 @@ def _declared(path, lines):
         elif plain and plain[1] in ("class", "enum", "namespace"):
             found.setdefault(plain[2], []).append(None)
         elif re.match(r"(export|const|let|var|import|type|interface|async|function)\b", chunk):
-            for word in WORDS.findall(chunk):  # perhaps several names, or more than one statement
+            for word in js_words(chunk):  # perhaps several names, or more than one statement
                 found.setdefault(word, []).append(None)
         else:
             for pair in BINDS.findall(chunk):
                 found.setdefault(pair[0] or pair[1], []).append(None)
+    for word, items in found.items():  # an import or a const cannot be declared again or changed
+        if any(x and x[0] != "function" for x in items):
+            found[word] = [x for x in items if x]
     return found
 
 
-def same_word(word, was, now, homes, seen):
+def sure_names(path, lines):
+    """Words that the top level surely declares, unlike words that only stand in an unclear statement."""
+    found = set()
+    for chunk in chunks(lines):
+        source, plain, spread = FROM.match(chunk), DECLARE.match(chunk), re.match(r"(?:const|let|var)\s*\{([^{}=]*)\}\s*=", chunk)
+        if source:
+            found |= {word for word, _ in imported(path, source)}
+        elif plain:
+            found.add(plain[2])
+        elif spread:
+            found |= {part.split(":")[-1].strip() for part in spread[1].split(",")}
+    return found
+
+
+def same_word(word, was, now, homes, sure, seen):
     """Does a word mean the same at the top level of both files?"""
     a, b = was.get(word), now.get(word)
     if a is None and b is None or word in seen:
         return True  # local to the function, or a global of the runtime
+    for link, home, names in ((b, homes[0], sure[0]), (a, homes[1], sure[1])):
+        if link and len(link) == 1 and link[0] and link[0][0] == "import" and link[0][1:] == (home, word) and word in names:
+            return True  # one file imports it from the other, so it is one and the same thing
     if not a or not b or len(a) != 1 or len(b) != 1 or None in (a[0], b[0]):
         return False
-    kinds = {a[0][0], b[0][0]}
-    if kinds == {"import", "function"}:  # one file imports it from the other
-        link = a[0] if a[0][0] == "import" else b[0]
-        return link[1] == homes[b[0] is not link] and link[2] == word
-    if a != b or kinds != {"function"}:
+    if a != b or a[0][0] != "function":
         return a == b
     return not PLACE.search(a[0][1]) and all(
-        same_word(x, was, now, homes, seen | {word}) for x in set(WORDS.findall(a[0][1])))
+        same_word(x, was, now, homes, sure, seen | {word}) for x in js_words(a[0][1]))

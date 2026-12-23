@@ -9,10 +9,23 @@ from . import gitio
 
 DOCS = (".md", ".rst", ".adoc")
 WORD = re.compile(r"[^\W\d]\w*")
+# Functions and classes that a test runner or a framework looks for by itself.
+FOUND_BY_NAME = re.compile(
+    r"tests?(_|$|[A-Z])|Test|Benchmark|Example|Fuzz|setUp|tearDown|pytest_|do_[A-Z]|visit_|on[A-Z_]|lambda_|handle(r?$|_(request|event)$)"
+    r"|get(ServerSide|Static)|generate[A-Z]|(main|init|app|application|loader|action|middleware|GET|POST|PUT|PATCH|DELETE)$")
 
 
 def words(text):
     return set(WORD.findall(text))
+
+
+def has(text, word):
+    """Whole-word search that also works for page-list and $watch."""
+    return word in text and re.search(rf"(?<![\w$]){re.escape(word)}(?![\w$])", text) is not None
+
+
+def is_doc(path):
+    return posixpath.splitext(path)[1].lower() in DOCS
 
 
 def make_world(files, top, tree):
@@ -26,7 +39,7 @@ def make_world(files, top, tree):
         found = gitio.mentions({n for n in names if n.isascii()}, tree, top, touched)
         if found is None:
             raise ValueError("git grep failed, so the files outside this diff could not be checked")
-        return {n: {p for p in paths if posixpath.splitext(p)[1].lower() not in DOCS} for n, paths in found.items()}
+        return {n: {p for p in paths if not is_doc(p)} for n, paths in found.items()}
 
     @lru_cache(maxsize=None)
     def look(path):
@@ -48,13 +61,18 @@ def make_world(files, top, tree):
             raise ValueError("git could not list the files of the repository")
         return {p for p in out.decode("utf-8", "surrogateescape").split("\0") if p} | {f["new"] for f in files if f["new"]}
 
-    return {"known": tree is not None, "ask": ask, "look": look, "paths": paths}
+    @lru_cache(maxsize=2)
+    def text(side):
+        """Every changed file, old or new, in one string."""
+        return "\n".join(line for f in files for line in f[side + "_text"] or ())
+
+    return {"known": tree is not None, "tree": tree, "ask": ask, "look": look, "paths": paths, "text": text}
 
 
 def others(files, *but):
     """The new text of every changed file except some, as (path, text)."""
     return [(f["new"], "\n".join(f["new_text"])) for f in files if f["new"] and f["new_text"] is not None
-            and not any(f is x for x in but)]
+            and not is_doc(f["new"]) and not any(f is x for x in but)]
 
 
 def stem(path):

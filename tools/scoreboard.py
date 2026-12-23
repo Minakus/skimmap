@@ -10,8 +10,7 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).parents[1]), str(Path(__file__).parents[1] / "tests")]
 from helpers import blank_repo, compare, visible  # noqa: E402
-from planted_cases import HONEST  # noqa: E402
-from test_planted import BUGS  # noqa: E402
+from test_planted import BUGS, HONEST  # noqa: E402
 
 from skimmap.model import RULES  # noqa: E402
 

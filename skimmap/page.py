@@ -96,8 +96,11 @@ def _intro(result):
     if result["blind"]:
         out.append(f'<p class="warn">{len(result["blind"])} file(s) could not be read in full, so almost nothing in them was folded. '
                    "Run skimmap inside the repository the diff came from.</p>")
-    elif not result["tree_known"]:
+    elif result["tree"] is None:
         out.append('<p class="warn">The files outside this diff could not be checked, so renames and moves between files stay visible.</p>')
+    else:
+        source = f"revision <code>{text(result['tree'])}</code>" if result["tree"] else "your working copy"
+        out.append(f"<p>Files outside this diff were read from {source}.</p>")
     return "".join(out)
 
 

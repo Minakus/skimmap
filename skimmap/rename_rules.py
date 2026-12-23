@@ -2,18 +2,12 @@
 """When is a new name more than a new name? The checks that look at all files at once."""
 import builtins
 import keyword
-import re
 
 from .braces import BRACES
 from .js_rename import brace_objection
 from .model import ext
 from .py_rename import python_objection
-from .world import WORD
-
-# Names that a test runner or a framework looks for by itself.
-FOUND_BY_NAME = re.compile(
-    r"tests?(_|$|[A-Z])|Test|Benchmark|Example|Fuzz|setUp|tearDown|pytest_|do_[A-Z]|visit_|on[A-Z_]|handle|lambda_"
-    r"|get(ServerSide|Static)|generate[A-Z]|(main|init|app|application|loader|action|middleware|GET|POST|PUT|PATCH|DELETE)$")
+from .world import WORD, is_doc
 
 
 def bad_name(a, b):
@@ -25,8 +19,6 @@ def bad_name(a, b):
         return "leading underscores change what a name means"
     if a.lstrip("_")[:1].isupper() != b.lstrip("_")[:1].isupper():
         return "the first letter changed case, which has a meaning in some languages"
-    if FOUND_BY_NAME.match(a) or FOUND_BY_NAME.match(b):
-        return "test runners and frameworks find names like this by themselves"
     return None
 
 
@@ -56,6 +48,7 @@ def left_over(files, a, b, outside, world):
     for name, text in ((a, "is still used"), (b, "already existed")):
         for path in sorted(outside.get(name, ())):
             return f"`{name}` {text} in {path}, outside this diff"
+    files = [f for f in files if not is_doc(f["new"] or f["old"])]
     for file in files:
         for side, name, text in (("new", a, "is still used"), ("old", b, "already existed")):
             for no, line in enumerate(file[side + "_text"] or (), 1):

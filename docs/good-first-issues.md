@@ -3,7 +3,7 @@
 Each of these fits in about an hour. Most need one new entry in `tests/planted_cases.py` and a few lines of code.
 
 1. **Fold renamed Python modules.** When `old.py` becomes `new.py`, the lines `from old import x` and `from new import x`
-   differ only by the module. Today they stay visible. Start in `rename_facts.py`, at "it is a module name".
+   differ only by the module. Today they stay visible. Start in `py_rename.py`, at "it is a module name".
 2. **Know more lock files.** Add `packages.lock.json`, `gradle.lockfile`, `flake.lock` or `deno.lock` with their manifests to
    `LOCKS` in `generated.py`, and plant a changed download host for each.
 3. **Recognise more tool comments.** Collect instructions that linters and scanners read, and extend `TOOL` in `neutral.py`

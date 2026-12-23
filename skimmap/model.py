@@ -79,3 +79,7 @@ def rebuild(file, old_text):
     file["old_text"] = old_text
     file["new_text"] = splice(old_text, [(r["old_at"], len(r["old"]), texts(r["new"])) for r in file["runs"]])
     return True
+
+
+def row(sign, text, old=None, new=None, line=None):
+    return {"sign": sign, "text": text, "old": old, "new": new, "line": line}

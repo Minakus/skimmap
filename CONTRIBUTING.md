@@ -5,7 +5,7 @@
 If skimmap folds a line that changes what a program does, that is the worst bug it can have. Add it as a case and open a
 pull request, even without a fix:
 
-1. Open `tests/planted_cases.py` and add one entry to `BUGS`:
+1. Open `tests/planted_review.py` and add one entry to `BUGS`:
 
    ```python
    ("moved", "what is hidden", {"a.py": "before"}, {"a.py": "after"}, ["text that must stay visible"]),
@@ -14,7 +14,7 @@ pull request, even without a fix:
    The first word is the rule it imitates. Files missing from the second dictionary stay as they are; `None` deletes one.
 2. Run `python -m pytest tests/test_planted.py`. A failing test is a finding.
 
-A rule that is made stricter may fold less. `HONEST` in the same file holds the changes that must still fold.
+A rule that is made stricter may fold less. `HONEST` in `tests/planted_cases.py` holds the changes that must still fold.
 
 ## Set up
 
@@ -34,8 +34,12 @@ skimmap itself uses only the standard library, and it should stay that way.
 | `classify.py` | The order of the rules, and the check that no line got lost |
 | `neutral.py` | Python and JSON: same syntax tree |
 | `braces.py` | Indentation, blank lines and comments in brace languages |
-| `renames.py`, `rename_facts.py` | Find renames, and the reasons not to trust one |
-| `moves.py`, `pymoves.py`, `bracemoves.py`, `pyfacts.py` | Find moved functions, and check their new home |
+| `renames.py`, `pairing.py` | Find renames and fold them |
+| `rename_rules.py`, `py_rename.py`, `py_uses.py`, `js_rename.py` | The reasons not to trust a rename |
+| `moves.py`, `users.py` | Find moved functions, and ask who still counts on the old place |
+| `pymoves.py`, `pyorigin.py`, `pyfacts.py` | Python: does the function mean the same in its new file? |
+| `bracemoves.py`, `jsnames.py` | The same question for JavaScript, TypeScript and Go |
+| `world.py` | Questions about the files outside the diff |
 | `generated.py` | Lock files and generated files |
 | `order.py` | Group visible lines into stops and sort them |
 | `page.py`, `rows.py`, `page.html` | The page |

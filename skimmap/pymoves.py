@@ -7,6 +7,7 @@ has another value. So every outside name it uses must lead to the same definitio
 import ast
 import builtins
 import posixpath
+import sys
 
 from .neutral import python_tree
 from .pyfacts import (DEFS, FUNCTIONS, PLAIN_BASES, bindings, defaults, eager, loads, locals_of, odd_decorators, tail,
@@ -47,6 +48,19 @@ def _import_time(tree, end):
     return seen
 
 
+def _worked_out(x, bound):
+    """Is this part of a default value computed, and not a constant of the standard library or a plain field()?"""
+    if isinstance(x, ast.Attribute):
+        items = bound.get(getattr(x.value, "id", None), [])
+        return not (x.attr.isupper() and len(items) == 1 and isinstance(items[0], ast.Import) and not any(a.asname for a in items[0].names)
+                    and x.value.id in sys.stdlib_module_names)
+    if isinstance(x, ast.Call):
+        plain = all(isinstance(k.value, ast.Constant) or getattr(k.value, "id", None) in ("list", "dict", "set", "tuple", "str", "int")
+                    for k in x.keywords)
+        return not (getattr(x.func, "id", None) == "field" and plain and not x.args)
+    return isinstance(x, (ast.Subscript, ast.Await, ast.Yield, ast.NamedExpr))
+
+
 def _starts_with_text(tree):
     first = tree.body[0] if tree and tree.body else None
     return isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str)
@@ -63,7 +77,11 @@ def python_doubt(name, old_file, new_file, trees, moved, world):
         return f"its decorator `{odd_decorators(node)[0]}` runs at import, so order or place may matter", []
     if isinstance(node, ast.ClassDef) and (node.keywords or not {tail(b) for b in node.bases} <= PLAIN_BASES):
         return "its base class may keep a list of the classes built on it", []
-    if any(isinstance(x, (ast.Call, ast.Attribute, ast.Subscript, ast.Await)) for part in defaults(node) for x in ast.walk(part)):
+    if name.lower().startswith("test") and old_file is new_file:
+        return "tests run in the order of the file, and may share something", []
+    if old_file is new_file and {"globals", "getmembers", "__subclasses__"} & words("\n".join(new_file["new_text"])):
+        return "this file lists its own definitions, so their order may matter", []
+    if any(_worked_out(x, now) for part in defaults(node) for x in ast.walk(part)):
         return "a default or a class field is worked out at import, so order or place may matter", []
     if _starts_with_text(trees[0].get(new_file["old"])) and not _starts_with_text(there):
         return "it now stands above the text that describes the module", []
@@ -71,6 +89,8 @@ def python_doubt(name, old_file, new_file, trees, moved, world):
         return f"`{name}` is needed at import, before its new place in the file", []
     for used in sorted(set().union(*map(loads, eager(node)), set())):
         items = now.get(used, [])
+        if not items and "*" in now and not hasattr(builtins, used):
+            return f"it needs `{used}` at import, which comes from an `import *`", []
         if len(items) > 1 or any(item is None or item.lineno > node.lineno for item in items):
             return f"it needs `{used}` at import, which is set later or more than once", []
     if old_file is new_file:

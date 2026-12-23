@@ -2,6 +2,8 @@
 """Follow a top-level Python name to what it really is, and compare that between two files."""
 import ast
 import posixpath
+import re
+import sys
 
 from .pyfacts import DEFS, FUNCTIONS, bindings, loads, locals_of
 
@@ -9,7 +11,10 @@ MODULE_BOUND = {"__name__", "__file__", "__package__", "__doc__", "__spec__", "_
                 "vars", "eval", "exec", "dir", "__import__"}
 
 
-def _homes(module, path, item, paths):
+TESTS = re.compile(r"(^|/)(tests?|testing|examples?|docs)/")
+
+
+def _homes(module, path, item, paths, both):
     """Files or folders of the repository that an import may mean, as paths without .py."""
     base = path
     for _ in range(getattr(item, "level", 0)):
@@ -17,8 +22,11 @@ def _homes(module, path, item, paths):
     if getattr(item, "level", 0):
         return {posixpath.join(base, module) if module else base}
     found = set()
+    if module.split("/")[0] in sys.stdlib_module_names:  # a file next to the importer could still hide it, see same_thing
+        return found
+    aside = not any(TESTS.search(p) for p in both)
     for known in paths:
-        if known.endswith(".py"):
+        if known.endswith(".py") and not (aside and TESTS.search(known)):
             place = "/" + known[:-3].removesuffix("/__init__") + "/"
             at = place.find("/" + module + "/")
             if at >= 0:
@@ -26,7 +34,7 @@ def _homes(module, path, item, paths):
     return found
 
 
-def find(path, name, trees, paths):
+def find(path, name, trees, paths, both):
     """("def", path, node), ("constant", value, None) or ("import", place, name). None if unsure."""
     found = bindings(trees[path]).get(name, []) if trees.get(path) else []
     if len(found) != 1 or found[0] is None:
@@ -38,13 +46,13 @@ def find(path, name, trees, paths):
         alias = next(a for a in item.names if (a.asname or a.name.split(".")[0]) == name)
         whole = isinstance(item, ast.Import)
         module = (alias.name if whole else item.module or "").replace(".", "/")
-        homes = _homes(module, path, item, paths)
+        homes = _homes(module, path, item, paths, both)
         if len(homes) > 1:
             return None  # the same import could mean two files of this repository
         place = homes.pop() if homes else module
         for other in (place + ".py", place + "/__init__.py"):
             if not whole and other in trees and other != path:
-                return find(other, alias.name, {k: v for k, v in trees.items() if k != path}, paths)
+                return find(other, alias.name, {k: v for k, v in trees.items() if k != path}, paths, both)
         return ("import", place + (" as" if whole and alias.asname else ""), None if whole else alias.name)
     if getattr(item, "value", None) is not None and len(getattr(item, "targets", [0])) == 1:
         try:
@@ -61,7 +69,7 @@ def same_thing(name, paths, trees, moved, known, seen=frozenset()):
 
     `paths` are the old and the new file, `trees` the parsed old and new versions, `known` all paths of the repository.
     """
-    was, now = (find(p, name, t, known) for p, t in zip(paths, trees))
+    was, now = (find(p, name, t, known, paths) for p, t in zip(paths, trees))
     if was is None or now is None or was[0] != now[0]:
         return False
     if was[0] == "import":

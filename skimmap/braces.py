@@ -15,8 +15,8 @@ PIECE = re.compile(r'"(?:[^"\\]|\\.)*"' r"|'(?:[^'\\]|\\.)*'" r"|`(?:[^`\\$]|\$(
                    r"|//.*|/\*.*?\*/")
 TAGS = re.compile(r"</(?=[A-Za-z>])|/>")
 PROSE = re.compile(r"\s*//\s+[A-Za-z][A-Za-z0-9 ,.'!?()-]*\s*")
-TOOL = re.compile(r"lint|ignore|enable|disable|jshint|jscs|prettier|istanbul|coverage|webpack|vite|noinspection"
-                  r"|clang|cppcheck|coverity|falls? ?through|region|flow|sonar|generated|biome|deno|nosem|nosec|lgtm"
+TOOL = re.compile(r"lint|ignore|enable|disable|jshint|jscs|prettier|istanbul|coverage|webpack|\bvite\b|noinspection"
+                  r"|clang|cppcheck|coverity|falls? ?through|^\s*//\s*(?:end)?region\b|sonar|generated|\bbiome|\bdeno\b|nosem|nosec|lgtm"
                   r"|skipcq|nopmd|codeql|gitleaks", re.I)
 LIMIT = 4_000_000  # shortcut: larger runs are not aligned and stay visible
 

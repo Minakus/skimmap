@@ -24,7 +24,7 @@ def build(data, revs=(), cwd=None):
     result = classify(files, top, tree)
     result["stops"] = make_stops(files)
     result["blind"] = [f["new"] or f["old"] for f in files if f["runs"] and f["old_text"] is None and not f["opaque"]]
-    result["tree_known"] = tree is not None
+    result["tree"] = tree
     return result
 
 
