@@ -68,6 +68,8 @@ def parse(data):
         else:
             _header(file, row.rstrip("\r"))
     for file in files:
+        if not file["old"] and not file["new"]:
+            raise ValueError("the diff is cut off or damaged: a file has no name")
         if not file["runs"] and not file["notes"]:
             file["notes"].append("empty file added" if not file["old"] else "empty file removed" if not file["new"] else
                                  "listed by git without a visible change")

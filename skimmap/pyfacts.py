@@ -54,6 +54,11 @@ def loads(node):
     return found
 
 
+def reads(tree, name):
+    """Names that a top-level definition reads."""
+    return next((loads(x) for x in tree.body if isinstance(x, DEFS) and x.name == name), set())
+
+
 def locals_of(node):
     """Names that surely belong to the function itself."""
     if not isinstance(node, FUNCTIONS):

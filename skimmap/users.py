@@ -8,13 +8,14 @@ import ast
 import posixpath
 import re
 
-from .jsnames import FROM, SCRIPT, imported, sure_names
+from .jsnames import SCRIPT, imported, read_imports, sure_names
 from .neutral import python_tree
 from .pyfacts import bindings
 from .world import FOUND_BY_NAME, has, is_doc, others, stem, words
 
 PICKLES = {"pickle", "cloudpickle", "dill", "shelve", "joblib"}
 PYTHON = (".py", ".pyi")
+SELF = {"globals", "exec", "eval", "vars", "modules", "__dict__"}  # a file that can change its own names
 
 
 def _last(module):
@@ -43,7 +44,7 @@ def _python_takes(tree, text, name, word, package):
 
 
 def _script_takes(path, text, name, word, package):
-    for found in FROM.finditer(text):
+    for found in read_imports(tuple(text.split("\n")))[0]:
         place = found[2].rstrip("/").rpartition("/")[2].split(".")[0]
         old = place == word or package and place in ("", "index")
         if old and any(wanted in (name, "*", "default") for _, (_, _, wanted) in imported(path, found)):
@@ -99,7 +100,10 @@ def missed(name, used, is_class, old_file, new_file, files, outside, world):
         return "its name has letters outside plain ASCII, so other files cannot be searched for it"
     if FOUND_BY_NAME.match(name) and not (old_path.endswith(".py") and name.startswith("test")):  # tests have their own check
         return "a framework may look for this name in the old file"
-    near = others(files, old_file, new_file)
+    near = others(files, old_file)
+    self_edit = SELF & words("\n".join(old_file["old_text"] + new_file["new_text"]))
+    if used and self_edit:
+        return f"one of the two files uses `{sorted(self_edit)[0]}`, which can change names while the program runs"
     if is_class:
         store = [p for p, t in others(files) if p.endswith(PYTHON) and (PICKLES | {"__module__"}) & words(t)]
         store += sorted(p for x in PICKLES for p in outside.get(x, ()) if p.endswith(PYTHON))
@@ -114,9 +118,15 @@ def missed(name, used, is_class, old_file, new_file, files, outside, world):
         for path, text in near + [(p, world["look"](p)) for p in far]:
             if takes(path, text, name, old_path):
                 return f"{path} may still take `{name}` from {old_path}"
+    word = stem(new_file["new"])
+    for path, text in others(files, new_file) + [(p, world["look"](p)) for p in sorted(outside.get(name, set()) & outside.get(word, set()))]:
+        if re.search(rf"\b{re.escape(word or '')}\s+import\s*\(?\s*\*", text) and has(text, name):
+            return f"{path} imports everything from {new_file['new']} and also knows a `{name}`"
     for held in sorted(used):
-        far = [(p, world["look"](p)) for p in sorted(outside.get(held, set()) & (outside.get(word, set()) if word else outside.get(held, set())))]
-        for path, text in near + far:
-            if not is_doc(path) and pokes(path, text, held, old_path):
-                return f"{path} may replace `{held}` in {old_path}, which this code no longer reads"
+        for home, skip in ((old_path, old_file), (new_file["new"], new_file)):
+            word = stem(home) or posixpath.basename(posixpath.dirname(home))
+            far = [(p, world["look"](p)) for p in sorted(outside.get(held, set()) & outside.get(word or held, set()))]
+            for path, text in others(files, skip) + far:
+                if pokes(path, text, held, home):
+                    return f"{path} may set `{held}` in {home} while the program runs"
     return None

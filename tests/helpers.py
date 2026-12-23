@@ -65,8 +65,13 @@ def folded(result):
     return [x["text"] for x in lines(result, "folded")]
 
 
-def visible(result):
-    return [x["text"] for x in lines(result) if x["state"] != "folded"]
+def glanced(result):
+    return [x["text"] for x in lines(result, "glance")]
+
+
+def shown(result):
+    """Text that the page shows in full, in a stop."""
+    return [x["text"] for x in lines(result) if x["state"] in ("read", "suspect")]
 
 
 def rules(result):

@@ -1,16 +1,23 @@
 # Author: Minakus
-"""Small helpers shared by every rule: reading lines, folding them, flagging them."""
+"""The four states of a changed line, and the only functions that may set them.
+
+read     nobody looked at it for you, read it
+suspect  read it first, `why` says what is odd
+glance   probably mechanical: one summary line stands for the group, and it is always on the page
+folded   proven by a parser: the program or the data is the same with and without it
+"""
 import os
 
-RULES = {
-    "moved": "Moved code",
+PROVEN = {"format": "Same code or data, other layout", "comment": "Plain comments"}
+LIKELY = {
+    "moved": "Moved",
     "rename": "Renamed",
-    "format": "Formatting only",
-    "comment": "Comments only",
+    "respelled": "Same Python syntax tree, other spelling",
+    "space": "Space at the ends of lines, and blank lines",
+    "remark": "Comments",
     "lock": "Lock files",
     "generated": "Generated files",
 }
-UNPROVEN = ("lock", "generated")  # folded by convention: skimmap cannot check what is inside
 
 
 def ext(file):
@@ -19,13 +26,22 @@ def ext(file):
     return kinds.pop() if len(kinds) == 1 else ""
 
 
-def fold(lines, rule, reason, checks):
-    """Fold lines. `checks` lists what was verified, in words a reviewer can test by hand."""
+def _claim(lines, state, rule, reason, checks):
     lines = [x for x in lines if x["state"] == "read"]
     if lines:
-        made = {"rule": rule, "reason": reason, "checks": checks, "lines": lines}
+        made = {"rule": rule, "reason": reason, "checks": checks, "lines": lines, "state": state}
         for line in lines:
-            line["state"], line["fold"] = "folded", made
+            line["state"], line["fold"] = state, made
+
+
+def fold(lines, rule, reason, checks):
+    """Hide lines. Only neutral.py and pyfold.py may call this, after the proof."""
+    _claim(lines, "folded", rule, reason, checks)
+
+
+def glance(lines, rule, reason, checks):
+    """Let one summary stand for lines. `checks` says what was compared, and what was not."""
+    _claim(lines, "glance", rule, reason, checks)
 
 
 def suspect(lines, why):
@@ -61,7 +77,7 @@ def lines_of(files):
 def splice(lines, parts):
     """Replace several (start, length, new lines) parts of a list at once."""
     out, at = [], 0
-    for start, length, fresh in sorted(parts, key=lambda p: p[0]):
+    for start, length, fresh in sorted(parts, key=lambda p: p[:2]):
         out += lines[at:start] + fresh
         at = start + length
     return out + lines[at:]

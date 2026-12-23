@@ -12,7 +12,7 @@ BRANCH = re.compile(r"\b(?:if|elif|else|while|for|until|switch|case|match|when|u
 TEST = re.compile(r"(^|/)(tests?|spec|__tests__|testdata|fixtures)/|(^|/)test_|[._-](test|spec)\.\w+$|_test\.\w+$")
 DOC = re.compile(r"\.(md|rst|txt|adoc)$|(^|/)(LICENSE|CHANGELOG)", re.I)
 NEAR = 3  # unchanged lines shown around a stop, as in git
-KINDS = {1: "Suspect", 2: "Changes behaviour", 3: "Uses something that changed", 4: "Other changes", 5: "Tests and text"}
+KINDS = {1: "Suspect", 2: "Likely to change behaviour", 3: "Uses something that changed", 4: "Other changes", 5: "Tests and text"}
 
 
 def _context(file, first, last):
@@ -21,18 +21,18 @@ def _context(file, first, last):
 
 
 def _rows(file, runs):
-    """Diff rows for some neighbouring runs. Folded lines become one row that points at the fold."""
+    """Diff rows for some neighbouring runs. Lines not shown here become one row that points at their entry."""
     rows, at = _context(file, runs[0]["new_at"] - NEAR + 1, runs[0]["new_at"]), None
     for run in runs:
         rows += _context(file, at, run["new_at"]) if at else []
         links = {}
         for x in run["old"] + run["new"]:
-            if x["state"] == "folded" or x.get("moved"):
+            if x["state"] in ("folded", "glance") or x.get("moved"):
                 fold = x["fold"] or next(y["fold"] for side in x["moved"] for y in side if y["fold"])
                 if id(fold) not in links:
                     links[id(fold)] = {"sign": "~", "fold": fold, "count": 0, "line": None}
                     rows.append(links[id(fold)])
-                links[id(fold)]["count"] += x["state"] == "folded"
+                links[id(fold)]["count"] += x["state"] == "glance" or x["state"] == "folded"
             else:
                 rows.append(row(x["side"], x["text"], x["no"] if x["side"] == "-" else None,
                                  x["no"] if x["side"] == "+" else None, x))
@@ -81,7 +81,7 @@ def _groups(file):
     """Neighbouring runs that a reader would look at together."""
     groups = []
     for run in file["runs"]:
-        seen = [x for x in run["old"] + run["new"] if x["state"] != "folded" and not x.get("moved")]
+        seen = [x for x in run["old"] + run["new"] if x["state"] in ("read", "suspect") and not x.get("moved")]
         if not seen:
             continue
         odd = any(x["state"] == "suspect" for x in seen)
@@ -133,7 +133,7 @@ def make_stops(files):
         stop["number"] = number
         stop["where"] = _where(stop)
     shown = [id(r["line"]) for s in stops for r in s["rows"] if r["line"]]
-    wanted = {id(x) for f in files for r in f["runs"] for x in r["old"] + r["new"] if x["state"] != "folded"}
+    wanted = {id(x) for f in files for r in f["runs"] for x in r["old"] + r["new"] if x["state"] in ("read", "suspect")}
     if len(shown) != len(set(shown)) or set(shown) != wanted:
         raise AssertionError(f"{len(wanted)} lines need reading but the stops show {len(set(shown))}")
     return stops

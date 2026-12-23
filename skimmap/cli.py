@@ -7,7 +7,6 @@ import webbrowser
 
 from . import __version__, gitio
 from .classify import classify, load
-from .model import RULES
 from .order import KINDS, make_stops
 from .page import write_page
 
@@ -29,13 +28,13 @@ def build(data, revs=(), cwd=None):
 
 
 def headline(result):
-    left = result["count"]["read"] + result["count"]["suspect"]
-    return f"Read {left:,} of {result['total']:,} lines"
+    count = result["count"]
+    return f"Read {count['read'] + count['suspect']:,}, glance at {count['glance']:,}, skip {count['folded']:,}"
 
 
 def summary(result):
     """Plain text for the terminal."""
-    out = [headline(result), ""]
+    out = [headline(result), f"{result['total']:,} changed lines", ""]
     for stop in result["stops"][:12]:
         path = stop["file"]["new"] or stop["file"]["old"]
         spot = f"{path}:{stop['no']}" if stop["no"] else path
@@ -43,14 +42,19 @@ def summary(result):
         out.append(f"{flag}{stop['number']:>3}  {spot}  ({len(stop['lines'])})\n      {stop['why']}")
     if len(result["stops"]) > 12:
         out.append(f"      and {len(result['stops']) - 12} more stops in the map")
-    folded = {}
+    groups = {}
     for fold in result["folds"]:
-        folded[fold["rule"]] = folded.get(fold["rule"], 0) + len(fold["lines"])
-    if folded:
-        out += ["", f"Folded {result['count']['folded']:,} lines:"]
-        out += [f"  {RULES[rule].lower():<16} {folded[rule]:>6,}" for rule in RULES if rule in folded]
+        key = (fold["state"], fold["reason"])
+        groups[key] = groups.get(key, 0) + len(fold["lines"])
+    likely = [(reason, n) for (state, reason), n in groups.items() if state == "glance"]
+    if likely:
+        out += ["", "Glance: looks mechanical, not proven"] + [f"  {n:>5,}  {reason}" for reason, n in likely[:12]]
+        out += [f"         and {len(likely) - 12} more in the map"] if len(likely) > 12 else []
+    if result["count"]["folded"]:
+        out += ["", "Skip: a parser proved these the same"]
+        out += [f"  {n:>5,}  {reason}" for (state, reason), n in groups.items() if state == "folded"]
     if result["blind"]:
-        out += ["", f"{len(result['blind'])} files could not be read in full, so little or nothing in them was folded."
+        out += ["", f"{len(result['blind'])} files could not be read in full, so nearly all of their lines are shown."
                     " Run skimmap inside the repository the diff came from."]
     return "\n".join(out)
 

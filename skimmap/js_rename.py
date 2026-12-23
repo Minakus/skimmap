@@ -10,6 +10,10 @@ from .braces import PIECE, SCRIPT, known_lines
 from .model import ext
 from .world import FOUND_BY_NAME
 
+GLOBALS = set("name status event top length close closed open stop focus blur find print scroll origin parent self frames history location screen"
+              " external opener window document global globalThis process module exports require console fetch crypto performance caches"
+              " navigator alert confirm prompt moveTo moveBy scrollTo scrollBy postMessage structuredClone toolbar menubar chrome".split())
+MEMBERS = re.compile(r"\b(?:class|struct|interface|enum)\b[^;]*$|\btype\s+\w+[^;]*=\s*$")
 DEFINES = r"\b(?:function\s*\*?|class|const|let|var|func)\s+{0}\b|(?<![.\w]){0}\s*:="
 CODE_WORDS = ("as|async|await|case|class|const|default|delete|do|else|export|extends|for|from|func|function|go|if|implements|import"
               "|in|instanceof|let|new|of|package|range|return|satisfies|static|throw|type|typeof|var|void|yield")
@@ -20,15 +24,28 @@ PROPERTY = r"\.\s*{0}|{0}\s*\??:(?!=)|-{0}|{0}-|\s{0}=[{{\"']|{0}\.name\b"
 TEXT = r"[>}}][^<>{{}}]*{0}[^<>{{}}]*[<{{]|(?<![\w$'-])(?!(?:" + CODE_WORDS + r")\s)[A-Za-z]+ {0}|{0} (?!(?:" + CODE_WORDS + r")\b)[A-Za-z]"
 
 
-def _in_braces(shape, code, outer):
-    """Does the pattern match where the innermost open bracket is a curly one?"""
-    for found in re.finditer(shape, code):
-        open_now = list(outer)
-        for sign in re.findall(r"[(){}\[\]]", code[:found.start() + 1]):
-            open_now = open_now + [sign] if sign in "([{" else open_now[:-1]
-        if not open_now or open_now[-1] == "{":
-            return True
-    return False
+def _step(stack, sign, before):
+    """The open brackets after one more. Each is (sign, the text in front of it)."""
+    return stack + [(sign, before)] if sign in "([{" else stack[:-1]
+
+
+def _at(outer, code, end):
+    """The open brackets at a position in a line."""
+    for found in re.finditer(r"[(){}\[\]]", code[:end]):
+        outer = _step(outer, found[0], code[:found.start()])
+    return outer
+
+
+def _objection_at(word, code, outer, script):
+    """Is the name a key in short form, or a member of a class, struct or interface?"""
+    keys = [_at(outer, code, m.start() + 1) for m in re.finditer(KEY.format(word), code)] if script else []
+    if any(not stack or stack[-1][0] == "{" for stack in keys) or script and re.search(METHOD.format(word), code):
+        return "it may be a key in short form"
+    for found in re.finditer(word, code):
+        stack = _at(outer, code, found.start())
+        if stack and stack[-1][0] == "{" and MEMBERS.search(stack[-1][1]) and "=" not in code[:found.start()].rpartition("{")[2]:
+            return "it is a member of a class, struct or interface"
+    return None
 
 
 def brace_objection(file, side, name, files, _, world):
@@ -39,19 +56,22 @@ def brace_objection(file, side, name, files, _, world):
     script, brackets = ext(file) in SCRIPT, []
     if script and "constructor.name" in world["text"](side):
         return None, "a file in this diff reads `constructor.name`, so the name itself is data", True
+    if script and name in GLOBALS:
+        return None, "browsers and Node have a global with this name", True
     if known_lines(text) < len(text):
         return None, f"{path} has text that spans lines, so strings cannot be told from code", False
     for no, line in enumerate(text, 1):
-        outer = list(brackets)
-        for sign in re.findall(r"[(){}\[\]]", PIECE.sub(" ", line)):
-            brackets = brackets + [sign] if sign in "([{" else brackets[:-1]
+        outer, code = brackets, PIECE.sub(" ", line)
+        for found in re.finditer(r"[(){}\[\]]", code):
+            brackets = _step(brackets, found[0], code[:found.start()])
         if name not in line:
             continue
         spot = f"{path}:{no}"
         for piece in PIECE.findall(line):
             if piece[:1] in "\"'`" and re.search(word, piece):
                 return where, f"it also appears inside a string ({spot})", True
-        code = PIECE.sub(" ", line)
+            if re.match(r"//[^\s/]|/\*[^\s*]", piece) and re.search(word, piece):
+                return where, f"it stands in an instruction to a tool ({spot})", True
         if re.match(r"\s*(import\b|export\s*(type\s*)?\{)", code):
             source = re.search(r"from\s*['\"](\.[^'\"]*)['\"]", line)
             here = posixpath.normpath(posixpath.join(posixpath.dirname(path), source[1])) if source else None
@@ -62,8 +82,9 @@ def brace_objection(file, side, name, files, _, world):
             continue
         if re.search(PROPERTY.format(word), line if tags else code):
             return where, f"it is used as a property or a key ({spot})", True
-        if script and (_in_braces(KEY.format(word), code, outer) or re.search(METHOD.format(word), code)):
-            return where, f"it may be a key in short form ({spot})", True
+        objection = _objection_at(word, code, outer, script)
+        if objection:
+            return where, f"{objection} ({spot})", True
         if tags and (re.search(TEXT.format(word), code) or not re.search(r"[={};]|" + word + r"\(|<" + word, code)):
             return where, f"it may be text that people see ({spot})", True
         if re.search(r"func\s+\([^)]*\)\s*" + word, code):

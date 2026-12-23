@@ -3,7 +3,7 @@
 import subprocess
 
 import pytest
-from helpers import change, compare, folded, lines, run_git, start, visible
+from helpers import change, compare, folded, lines, run_git, shown, start
 from skimmap import gitio
 from skimmap.cli import build, main
 from skimmap.parse import parse
@@ -21,6 +21,7 @@ def test_empty_diff_has_no_lines():
     (HEAD.encode() + b"@@ -1 +1 @@\n-a\nnot a diff line\n", "cut off or damaged"),
     (HEAD.encode() + b"@@ what @@\n", "broken hunk header"),
     (b"diff --cc x.py\nindex 1,2..3\n", "merge diff"),
+    (b"diff --git a/x.py b/y.py\nsimilarity index 90%\n", "a file has no name"),
     (b"\x1b[1mdiff --git a/x b/x\x1b[m\n", "colour codes"),
 ])
 def test_bad_input_is_refused(data, message):
@@ -85,13 +86,13 @@ def test_two_commits_compare_without_the_work_tree(tmp_path):
     run_git(tmp_path, "commit", "-q", "-a", "-m", "rename")
     (tmp_path / "m.py").write_text("something else\n")
     result = build(gitio.diff(["main~1..main"], tmp_path), ["main~1..main"], tmp_path)
-    assert result["count"]["folded"] == result["total"] == 4
+    assert result["count"]["glance"] == result["total"] == 4
 
 
 def test_large_diff_is_quick_and_complete(tmp_path):
     body = "".join(f"def f{n}(a):\n    b = a + {n}\n    return b\n\n\n" for n in range(2500))
     result = compare(tmp_path, {"big.py": body, "keep.py": "x = 1\n"}, {"big.py": body.replace("a + ", "a+"), "keep.py": "x = 2\n"})
-    assert result["total"] == 5002 and visible(result) == ["x = 1", "x = 2"]
+    assert result["total"] == 5002 and shown(result) == ["x = 1", "x = 2"]
 
 
 def test_command_line(tmp_path, monkeypatch, capsys):
@@ -101,7 +102,7 @@ def test_command_line(tmp_path, monkeypatch, capsys):
     (tmp_path / "a file.py").write_text("x = '</script><script>alert(1)</script>'\n")
     assert main(["HEAD", "-o", "map one.html"]) == 0
     page = (tmp_path / "map one.html").read_text(encoding="utf-8")
-    assert "Read 2 of 2 lines" in capsys.readouterr().out
+    assert "Read 2, glance at 0, skip 0" in capsys.readouterr().out
     assert "<script>alert" not in page and "&lt;/script&gt;" in page and "%%" not in page
     assert main(["HEAD", "-o", "map one.html"]) == 0  # our own page may be replaced
     assert main(["HEAD", "-o", "a file.py"]) == 2 and "not a skimmap page" in capsys.readouterr().err
@@ -118,5 +119,5 @@ def test_hidden_characters_are_spelled_out(tmp_path, monkeypatch, capsys):
 
 def test_nothing_is_lost_between_folds_and_stops(tmp_path):
     result = compare(tmp_path, {"a.py": "a = 1\n\nb = [1,2]\nc = 3\n"}, {"a.py": "a = 2\n\n\nb = [1, 2]\nc = 3\n"})
-    shown = [x["text"] for s in result["stops"] for x in s["lines"]]
-    assert sorted(shown + folded(result)) == sorted(x["text"] for x in lines(result))
+    stops = [x["text"] for s in result["stops"] for x in s["lines"]]
+    assert sorted(stops + folded(result)) == sorted(x["text"] for x in lines(result))

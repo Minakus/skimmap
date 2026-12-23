@@ -62,11 +62,12 @@ def code_html(rows, fold_ids):
             links = []
             for row in group:
                 n = row["count"]
-                links.append(f'<a class="fold" href="#{fold_ids[id(row["fold"])]}">{n} line{"s" * (n != 1)} folded: '
+                verb = "skipped" if row["fold"]["state"] == "folded" else "at a glance"
+                links.append(f'<a class="fold" href="#{fold_ids[id(row["fold"])]}">{n} line{"s" * (n != 1)} {verb}: '
                              f'{prose(row["fold"]["reason"])}</a>')
             size = sum(row["count"] for row in group)
             out.append("".join(links) if len(links) < 4 else
-                       f'<details class="fold"><summary>{size:,} lines folded, in {len(links)} parts</summary>{"".join(links)}</details>')
+                       f'<details class="fold"><summary>{size:,} lines that are not shown here, in {len(links)} parts</summary>{"".join(links)}</details>')
             continue
         html = [text(r["text"].rstrip("\r")) for r in group]
         minus = [k for k, r in enumerate(group) if r["sign"] == "-"]

@@ -6,7 +6,7 @@ import re
 from html import escape
 from itertools import groupby
 
-from .model import RULES, UNPROVEN, lines_of
+from .model import LIKELY, PROVEN, lines_of
 from .rows import code_html, line_html, prose, text
 
 HOME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "page.html")
@@ -22,9 +22,9 @@ def _strip(result):
         for k, x in enumerate(group):
             if id(x) in number:
                 spots.setdefault(number[id(x)], (at + k) / total)
-        kind = {"folded": "fog", "read": "ink", "suspect": "sus"}[state]
+        kind = {"folded": "fog", "glance": "mid", "read": "ink", "suspect": "sus"}[state]
         wide = max(len(group) / total * 1000, 4 if kind == "sus" else 1.5)
-        bars.append((state != "folded", f'<rect class="{kind}" x="{at / total * 1000:.2f}" y="0" height="26" width="{wide:.2f}"/>'))
+        bars.append((state in ("read", "suspect"), f'<rect class="{kind}" x="{at / total * 1000:.2f}" y="0" height="26" width="{wide:.2f}"/>'))
         at += len(group)
     pins, last = [], -1.0
     for n, where in sorted(spots.items(), key=lambda s: s[1]):
@@ -57,47 +57,49 @@ def _stops(result, kinds, fold_ids):
 
 
 def _merge(folds):
-    """Folds with the same reason and checks are one entry. Returns (entries, fold id -> anchor)."""
-    entries, ids = {}, {}
-    for fold in sorted(folds, key=lambda f: list(RULES).index(f["rule"])):
-        key = (fold["rule"], fold["reason"], tuple(fold["checks"]))
-        entry = entries.setdefault(key, {"lines": [], "id": f"fold-{len(entries) + 1}"})
+    """Groups with the same reason and checks are one entry. Returns (entries, group id -> anchor)."""
+    entries, ids, order = {}, {}, [*LIKELY, *PROVEN]
+    for fold in sorted(folds, key=lambda f: order.index(f["rule"])):
+        key = (fold["state"], fold["rule"], fold["reason"], tuple(fold["checks"]))
+        entry = entries.setdefault(key, {"lines": [], "id": f"part-{len(entries) + 1}"})
         entry["lines"] += fold["lines"]
         ids[id(fold)] = entry["id"]
     return entries, ids
 
 
-def _ledger(entries):
-    if not entries:
-        return "<h2>Nothing was folded</h2>"
-    out = ["<h2>Folded lines</h2><p>Open an entry to see why it was folded, what was checked, and every line in it.</p>"]
-    for rule, group in groupby(entries.items(), key=lambda e: e[0][0]):
+def _entry(entry, reason, checks):
+    body, n = "", len(entry["lines"])
+    for file, lines in groupby(entry["lines"], key=lambda x: (x["file"]["old"] if x["side"] == "-" else x["file"]["new"])):
+        rows = "".join(line_html(x["side"], x["no"] if x["side"] == "-" else "", x["no"] if x["side"] == "+" else "",
+                                 text(x["text"].rstrip("\r")), x) for x in lines)
+        body += f'<div class="file">{text(file)}</div><div class="code">{rows}</div>'
+    return (f'<details id="{entry["id"]}"><summary>{prose(reason)}<small>{n:,} line{"s" * (n != 1)}</small></summary>'
+            f"<ul>{''.join(f'<li>{prose(c)}</li>' for c in checks)}</ul>{body}</details>")
+
+
+def _ledger(entries, state, titles):
+    out = []
+    for rule, group in groupby(((k, e) for k, e in entries.items() if k[0] == state), key=lambda e: e[0][1]):
         group = list(group)
         size = sum(len(e["lines"]) for _, e in group)
-        basis = "by convention, content not checked" if rule in UNPROVEN else "checked"
-        out.append(f"<h3>{RULES[rule]}<small>{size:,} line{'s' * (size != 1)}, {basis}</small></h3>")
-        for (_, reason, checks), entry in group:
-            body = ""
-            for file, lines in groupby(entry["lines"], key=lambda x: (x["file"]["old"] if x["side"] == "-" else x["file"]["new"])):
-                rows = "".join(line_html(x["side"], x["no"] if x["side"] == "-" else "", x["no"] if x["side"] == "+" else "",
-                                     text(x["text"].rstrip("\r")), x) for x in lines)
-                body += f'<div class="file">{text(file)}</div><div class="code">{rows}</div>'
-            n = len(entry["lines"])
-            out.append(f'<details id="{entry["id"]}"><summary>{prose(reason)}<small>{n:,} line{"s" * (n != 1)}</small></summary>'
-                       f"<ul>{''.join(f'<li>{prose(c)}</li>' for c in checks)}</ul>{body}</details>")
+        out.append(f"<h3>{titles[rule]}<small>{size:,} line{'s' * (size != 1)}</small></h3>")
+        out += [_entry(entry, key[2], key[3]) for key, entry in group]
     return "\n".join(out)
 
 
-def _intro(result):
-    n, stops = result["count"]["folded"], len(result["stops"])
-    out = [f"<p>{stops:,} stop{'s' * (stops != 1)}, in the order worth reading. "
-           f"{n:,} line{'s are' if n != 1 else ' is'} folded; each fold gives its reason, and all of them are listed at the end. "
-           "Keys: <code>j</code> next, <code>k</code> back, <code>x</code> mark as read.</p>"]
+def _intro(result, entries):
+    count, stops = result["count"], len(result["stops"])
+    summaries = sum(k[0] == "glance" for k in entries)
+    left = count["read"] + count["suspect"]
+    out = [f'<ul class="key"><li class="ink">Read {left:,} line{"s" * (left != 1)}, in {stops} stop{"s" * (stops != 1)}, the odd ones first.</li>'
+           f'<li class="mid">Glance at {summaries} summar{"y" if summaries == 1 else "ies"} that stand for {count["glance"]:,} lines. They look mechanical, but nothing proves it.</li>'
+           f'<li class="fog">Skip {count["folded"]:,} lines. A parser proved that the Python code or JSON data is the same with and without them.</li></ul>',
+           "<p>Keys: <code>j</code> next stop, <code>k</code> back, <code>x</code> mark as read.</p>"]
     if result["blind"]:
-        out.append(f'<p class="warn">{len(result["blind"])} file(s) could not be read in full, so almost nothing in them was folded. '
+        out.append(f'<p class="warn">{len(result["blind"])} file(s) could not be read in full, so nearly all of their lines are shown. '
                    "Run skimmap inside the repository the diff came from.</p>")
     elif result["tree"] is None:
-        out.append('<p class="warn">The files outside this diff could not be checked, so renames and moves between files stay visible.</p>')
+        out.append('<p class="warn">The files outside this diff could not be checked, so renames and moves between files are shown in full.</p>')
     else:
         source = f"revision <code>{text(result['tree'])}</code>" if result["tree"] else "your working copy"
         out.append(f"<p>Files outside this diff were read from {source}.</p>")
@@ -106,8 +108,9 @@ def _intro(result):
 
 def render(result, title, kinds):
     entries, ids = _merge(result["folds"])
-    parts = {"title": escape(title), "intro": _intro(result), "strip": _strip(result),
-             "stops": _stops(result, kinds, ids), "ledger": _ledger(entries)}
+    parts = {"title": escape(title), "total": f"{result['total']:,}", "intro": _intro(result, entries), "strip": _strip(result),
+             "stops": _stops(result, kinds, ids), "glance": _ledger(entries, "glance", LIKELY) or "<p>Nothing in this diff looks mechanical.</p>",
+             "skip": _ledger(entries, "folded", PROVEN) or "<p>Nothing could be proven the same.</p>"}
     parts["key"] = hashlib.sha256(parts["stops"].encode()).hexdigest()[:16]
     with open(HOME, encoding="utf-8") as handle:
         return re.sub(r"%%(\w+)%%", lambda m: parts[m[1]], handle.read())

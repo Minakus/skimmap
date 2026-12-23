@@ -42,14 +42,26 @@ def bound(tree):
     return found
 
 
+def _mentioning(name, files, side, world):
+    """Every file that mentions a name, inside and outside the diff, as (path, text)."""
+    found = [(f[side], "\n".join(f[side + "_text"] or ())) for f in files if f[side]]
+    found += [(p, world["look"](p)) for p in sorted(world["ask"]({name}).get(name, ()))]
+    return [(p, t) for p, t in found if name in words(t) and not is_doc(p)]
+
+
+def built_on(name, files, side, world):
+    """A file with a class that has this class as a base."""
+    for path, text in _mentioning(name, files, side, world):
+        tree = python_tree(text.split("\n")) if path.endswith((".py", ".pyi")) else None
+        if tree and any(isinstance(x, ast.ClassDef) and name in map(tail, x.bases) for x in ast.walk(tree)):
+            return path
+    return None
+
+
 def passed_on(owner, above, files, side, world):
     """Is a function handed to someone who could read its parameter names, as in Depends(current)?"""
     name = above.name if owner.name == "__init__" and isinstance(above, ast.ClassDef) else owner.name
-    texts = [(f[side], "\n".join(f[side + "_text"] or ())) for f in files if f[side]]
-    texts += [(p, world["look"](p)) for p in sorted(world["ask"]({name}).get(name, ()))] if world["known"] else []
-    for path, text in texts:
-        if name not in words(text) or is_doc(path):
-            continue
+    for path, text in _mentioning(name, files, side, world):
         tree = python_tree(text.split("\n")) if path.endswith((".py", ".pyi")) else None
         if tree is None:
             return path
@@ -58,7 +70,8 @@ def passed_on(owner, above, files, side, world):
         if "Depends" not in words(text):  # FastAPI builds the class named in an annotation
             notes = [n for x in ast.walk(tree) for n in (getattr(x, "annotation", None), getattr(x, "returns", None)) if n]
             called |= {id(y) for n in notes for y in ast.walk(n)}
-        if any(k.arg is None and tail(x) == name for x in calls for k in x.keywords) or any(tail(x) == name and id(x) not in called for x in ast.walk(tree) if isinstance(x, (ast.Name, ast.Attribute))):
+        opened = any(k.arg is None and tail(x) == name for x in calls for k in x.keywords)
+        if opened or any(tail(x) == name and id(x) not in called for x in ast.walk(tree) if isinstance(x, (ast.Name, ast.Attribute))):
             return path
     return None
 

@@ -4,7 +4,7 @@ import ast
 
 from .neutral import python_tree
 from .pyfacts import DEFS, FUNCTIONS, PLAIN_BASES, odd_decorators, tail
-from .py_uses import bound, docstrings, parents_of, passed_on, reads_names, stem_defines
+from .py_uses import bound, built_on, docstrings, parents_of, passed_on, reads_names, stem_defines
 from .world import FOUND_BY_NAME, has, words
 
 LOOKUPS = {"locals", "vars", "globals", "eval", "exec", "getattr", "setattr", "hasattr", "delattr"}
@@ -22,12 +22,16 @@ def python_objection(file, side, name, files, cache, world):
     where, used, why = None, False, None
     if side == "new" and name not in bound(tree) and any(isinstance(x, ast.Name) and x.id == name for x in ast.walk(tree)):
         why = f"{file[side]} uses it without defining or importing it"
+    if any(isinstance(x, ast.alias) and x.name == "*" for x in ast.walk(tree)):
+        why = why or f"{file[side]} uses `import *`, which can bring in the same name"
     for x in ast.walk(tree):
         above = parents.get(id(x))
         spot = f"{file[side]}:{getattr(x, 'lineno', 1)}"
         if isinstance(x, DEFS) and x.name == name:
             where = where or spot
             why = why or _definition(x, above, name)
+            if not why and isinstance(above, ast.ClassDef) and built_on(above.name, files, side, world):
+                why = f"{built_on(above.name, files, side, world)} builds another class on `{above.name}`, which may use the name too"
             if not why and reads_names(files, side):
                 why = f"{reads_names(files, side)} reads `__name__`, so the name itself is data"
         elif isinstance(x, ast.arg) and x.arg == name:
@@ -36,6 +40,10 @@ def python_objection(file, side, name, files, cache, world):
             home = parents.get(id(owner))
             if odd_decorators(owner) or getattr(owner, "name", "").startswith("test") or getattr(home, "bases", None):
                 why = why or f"it is a parameter that a framework may fill by name ({spot})"
+            elif isinstance(owner, ast.Lambda) and isinstance(home, (ast.Call, ast.keyword)):
+                taker = home.arg if isinstance(home, ast.keyword) else tail(home)
+                if taker not in ("key", "sorted", "map", "filter", "reduce", "min", "max"):
+                    why = why or f"it is a parameter of a lambda that is passed on, and may be read by name ({spot})"
             elif isinstance(owner, FUNCTIONS) and not why:
                 taker = passed_on(owner, home, files, side, world)
                 why = taker and f"`{owner.name}` is passed on in {taker}, where someone may read its parameter names"
@@ -81,6 +89,9 @@ def _definition(node, above, name):
     if odd_decorators(node):
         return f"its decorator `{odd_decorators(node)[0]}` may register it by name"
     bases = [tail(b) for b in getattr(node, "bases", ())]
+    if isinstance(node, ast.ClassDef) and any(n.startswith("__") and not n.endswith("__") for x in ast.walk(node)
+                                              for n in (getattr(x, "attr", None), getattr(x, "id", None), getattr(x, "name", None)) if n):
+        return "names with two leading underscores inside it contain the class name"
     if isinstance(node, ast.ClassDef) and node.decorator_list:
         return f"its decorator `{tail(node.decorator_list[0])}` may print the class name"
     if isinstance(node, ast.ClassDef) and not (set(bases) <= PLAIN_BASES and not node.keywords):

@@ -3,7 +3,7 @@
 import subprocess
 
 import pytest
-from helpers import change, folded, run_git, start, visible, write
+from helpers import change, folded, run_git, shown, start, write
 from skimmap import gitio
 from skimmap.cli import build, main
 
@@ -20,7 +20,7 @@ SETTINGS = ["grep.lineNumber=true", "grep.column=true", "color.ui=always", "colo
 def test_personal_git_settings_do_not_hide_an_importer(tmp_path, setting):
     start(tmp_path, BEFORE)
     run_git(tmp_path, "config", *setting.split("="))
-    assert "def late_fee(d):" in visible(change(tmp_path, AFTER))
+    assert "def late_fee(d):" in shown(change(tmp_path, AFTER))
 
 
 @pytest.mark.parametrize("revs", [["HEAD~2", "HEAD~1"], ["HEAD~2..HEAD~1"], ["HEAD~2...HEAD~1"], ["HEAD~1^!"]], ids=" ".join)
@@ -29,7 +29,7 @@ def test_an_older_commit_is_judged_by_its_own_files(tmp_path, revs):
     for files in (AFTER, FIXED):
         write(tmp_path, files)
         run_git(tmp_path, "commit", "-q", "-a", "-m", "next")
-    assert "def late_fee(d):" in visible(build(gitio.diff(revs, tmp_path), revs, tmp_path))
+    assert "def late_fee(d):" in shown(build(gitio.diff(revs, tmp_path), revs, tmp_path))
 
 
 def test_the_page_says_which_files_it_checked(tmp_path, monkeypatch):
@@ -41,9 +41,9 @@ def test_the_page_says_which_files_it_checked(tmp_path, monkeypatch):
 
 
 def test_a_renamed_file_with_only_folded_lines_still_gets_a_stop(tmp_path):
-    start(tmp_path, {"test_a.py": "".join(f"def test_{n}():\n    assert {n} == {n}\n\n\n" for n in range(9)) + "# old\n"})
+    start(tmp_path, {"test_a.py": "".join(f"def test_{n}():\n    assert {n} == {n}\n\n\n" for n in range(9)) + "# the old words here\n"})
     text = (tmp_path / "test_a.py").read_text()
-    result = change(tmp_path, {"test_a.py": None, "checks_a.py": text.replace("# old", "# new words")})
+    result = change(tmp_path, {"test_a.py": None, "checks_a.py": text.replace("the old", "some new")})
     assert folded(result) and [s["why"] for s in result["stops"]] == ["renamed from test_a.py to checks_a.py"]
 
 

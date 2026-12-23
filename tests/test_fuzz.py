@@ -1,5 +1,5 @@
 # Author: Minakus
-"""Change one word in a change that folds completely. The changed line must come back into view."""
+"""Change one word in a change that needs no reading. The changed line must come back in full."""
 import random
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -28,7 +28,7 @@ def one_edit(rng, text, spots):
 
 
 @pytest.mark.parametrize("case", FULL, ids=[f"{c[0]}: {c[1]}" for c in FULL])
-def test_one_changed_word_is_never_folded(tmp_path, case):
+def test_one_changed_word_is_shown_in_full(tmp_path, case):
     _, _, before, after, _ = case
     rng = random.Random(7)
     plans = [rng.random() for _ in range(ROUNDS)]
@@ -38,8 +38,8 @@ def test_one_changed_word_is_never_folded(tmp_path, case):
         folder.mkdir()
         start(folder, before)
         bad, tried, spots = [], 0, {}
-        for x in lines(change(folder, after), "folded"):
-            if x["side"] == "+" and x["text"].strip():
+        for x in lines(change(folder, after)):
+            if x["state"] in ("glance", "folded") and x["side"] == "+" and x["text"].strip():
                 spots.setdefault(x["file"]["new"], []).append(x["no"])
         for seed in plans[k::4]:
             local = random.Random(seed)
@@ -49,7 +49,7 @@ def test_one_changed_word_is_never_folded(tmp_path, case):
                 tried += 1
                 result = change(folder, {name: made[0]})
                 hit = [x for x in lines(result) if x["side"] == "+" and x["file"]["new"] == name and x["no"] == made[1]]
-                if hit and hit[0]["state"] == "folded":
+                if hit and hit[0]["state"] in ("glance", "folded"):
                     bad.append((hit[0]["text"], hit[0]["fold"]["reason"]))
                 write(folder, {name: after[name]})
         return bad, tried

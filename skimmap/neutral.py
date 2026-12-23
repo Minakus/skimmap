@@ -1,9 +1,9 @@
 # Author: Minakus
-"""Formatting and comment changes in Python and JSON, proven by parsing.
+"""The proof behind every fold: layout and plain comments in Python and JSON, checked by parsing.
 
-The proof: put only the folded lines into the old file and it still parses to the same tree; take only
-the folded lines out of the new file and that still parses to the same tree. So everything that changes
-what the program means is in the lines that stay visible.
+The proof: put only the folded lines into the old file, and take only the folded lines out of the new one. Both
+times the file must keep the same tokens and the same syntax tree (for JSON: the same data). So whatever changes
+the program is in the lines that stay on the page.
 """
 import ast
 import io
@@ -12,13 +12,17 @@ import re
 import tokenize
 import warnings
 
-from .model import ext, fold, open_parts, splice, suspect, texts
+from .model import ext, fold, open_parts, splice, texts
 
-BUDGET = 400  # shortcut: parses per file; runs left over stay visible, raise it if big reformats need it
-TOOL = re.compile(r"#!|# ///|coding[:=]|type:|noqa|pragma|fmt:|nosec|nopep8|nosonar|cython|distutils"
-                  r"|\b(?:pylint|isort|pyright|mypy|ruff|flake8|yapf|black|ty|codespell)\s*:|language_level|^#\s*(?:end)?region\b|%%|pyre|pytype|nosem|lgtm"
-                  r"|^#\s*(?:(?-i:MAGIC|COMMAND|DBTITLE)|databricks|[!%+])|codeql|skipcq|noinspection|sourcery|airflow|\bdag\b|no.?cover|[:\[-]\s*(?:ignore|allow|disable|enable|skip)", re.I)
+BUDGET = 400  # shortcut: parses per file; what is left over stays visible, raise it if big reformats need it
 CANNOT_PARSE = (SyntaxError, ValueError, RecursionError, MemoryError)
+# Comments that surely talk to a tool. They go to the top. The list may miss some, so it never decides a fold.
+TOOL = re.compile(r"#!|# ///|coding[:=]|type:|noqa|pragma|fmt:|nosec|nopep8|nosonar|cython|distutils|language_level|%%"
+                  r"|\b(?:pylint|isort|pyright|mypy|ruff|flake8|yapf|black|ty|codespell|autopep8|nuitka[\w-]*)\s*:|pyre|pytype"
+                  r"|^#\s*(?:(?:end)?region\b|\||(?-i:MAGIC|COMMAND|DBTITLE)|databricks|[!%+])|codeql|skipcq|noinspection|nosem|lgtm"
+                  r"|sourcery|airflow|\bdag\b|no.?cover|[:\[-]\s*(?:ignore|allow|disable|enable|skip)", re.I)
+# A comment is plain only if it reads like a sentence: three words or more, and no sign that tools use.
+PLAIN = re.compile(r"# [A-Z]?[a-z']+,?(?: (?:[A-Z]?[a-z']+|[A-Z]|\d+)[,.!?]?){2,}")
 
 
 def python_tree(lines):
@@ -30,11 +34,40 @@ def python_tree(lines):
             return None
 
 
-def python_form(lines):
+def tree_form(lines):
     tree = python_tree(lines)
     try:
         return tree and ast.dump(tree)
     except RecursionError:
+        return None
+
+
+def _tokens(lines):
+    """Everything Python reads, with f-strings kept as raw text. Comments and blank lines are left out."""
+    skip = (tokenize.COMMENT, tokenize.NL, tokenize.ENDMARKER)
+    empty = (tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT)
+    out, depth, start = [], 0, None
+    for tok in tokenize.generate_tokens(io.StringIO("\n".join(lines) + "\n").readline):
+        kind = tokenize.tok_name[tok.type]
+        if kind in ("FSTRING_START", "TSTRING_START"):
+            start, depth = start if depth else tok.start, depth + 1
+        elif kind in ("FSTRING_END", "TSTRING_END"):
+            depth -= 1
+            if not depth:
+                (a, b), (c, d) = start, tok.end
+                rows = lines[a - 1:c]
+                rows[-1] = rows[-1][:d]
+                out.append(("F", "\n".join([rows[0][b:], *rows[1:]])))
+        elif not depth and tok.type not in skip:
+            out.append((kind, "" if tok.type in empty else tok.string))
+    return out
+
+
+def python_form(lines):
+    tree = tree_form(lines)
+    try:
+        return tree and (tree, _tokens(lines))
+    except (tokenize.TokenError, *CANNOT_PARSE):
         return None
 
 
@@ -50,18 +83,15 @@ def json_form(lines):
 
 def python_comments(lines):
     """Map line number -> comment text, or None if the file cannot be tokenized."""
-    found = {}
     try:
-        for tok in tokenize.generate_tokens(io.StringIO("\n".join(lines) + "\n").readline):
-            if tok.type == tokenize.COMMENT:
-                found[tok.start[0]] = tok.string.rstrip()
+        return {tok.start[0]: tok.string.rstrip() for tok in tokenize.generate_tokens(
+            io.StringIO("\n".join(lines) + "\n").readline) if tok.type == tokenize.COMMENT}
     except (tokenize.TokenError, *CANNOT_PARSE):
         return None
-    return found
 
 
-def neutral_parts(file, form, rename=None):
-    """The parts of the diff that can be applied to the old file and removed from the new one without a trace.
+def neutral_parts(file, form, parts, done=(), rename=None):
+    """Those parts of the diff that leave `form` alone, together with the parts in `done`.
 
     A part is (old position, old lines, new position, new lines). `rename` maps old text to new names first.
     """
@@ -73,61 +103,35 @@ def neutral_parts(file, form, rename=None):
     if want_old is None or want_new is None:
         return []
 
-    def same(parts):
+    def same(some):
         left[0] -= 2
-        return (form(splice(old, [(at, len(a), texts(b)) for at, a, _, b in parts])) == want_old
-                and form(splice(new, [(at, len(b), was(a)) for _, a, at, b in parts])) == want_new)
+        some = [*done, *some]
+        return (form(splice(old, [(at, len(a), texts(b)) for at, a, _, b in some])) == want_old
+                and form(splice(new, [(at, len(b), was(a)) for _, a, at, b in some])) == want_new)
 
-    def search(parts):
-        if not parts or left[0] <= 0:
+    def search(some):
+        if not some or left[0] <= 0:
             return []
-        if same(parts):
-            return parts
-        if len(parts) == 1:
-            i, a, j, b = parts[0]
+        if same(some):
+            return some
+        if len(some) == 1:
+            i, a, j, b = some[0]
             half = len(a) // 2
             if len(a) != len(b) or not half:
                 return []
             return search([(i, a[:half], j, b[:half])]) + search([(i + half, a[half:], j + half, b[half:])])
-        half = len(parts) // 2
-        return search(parts[:half]) + search(parts[half:])
+        half = len(some) // 2
+        return search(some[:half]) + search(some[half:])
 
-    kept = search([part for run in file["runs"] for part in open_parts(run)])
+    kept = search(parts)
     return kept if same(kept) else []
 
 
-def fold_neutral(files):
+def fold_json(files):
     for file in files:
-        if file["old_text"] is None or not file["old"] or not file["new"]:
-            continue
-        if ext(file) == ".json":
-            for _, old, _, new in neutral_parts(file, json_form):
-                fold(old + new, "format", "Same JSON data, different layout",
-                     ["The old file with only the folded lines applied parses to the same data",
-                      "Key order, repeated keys and number spelling were compared too"])
-        elif ext(file) in (".py", ".pyi"):
-            fold_python(file)
-
-
-def fold_python(file, rename=None, names=""):
-    """Fold what leaves the syntax tree alone. With `rename`, names that were safely renamed count as equal."""
-    old_notes, new_notes = python_comments(file["old_text"]), python_comments(file["new_text"])
-    if old_notes is None or new_notes is None:
-        return
-    script = any(x.startswith("# ///") for x in file["old_text"] + file["new_text"])
-    checks = ["The old file with only the folded lines applied has the same syntax tree",
-              "The new file with only the folded lines undone has the same syntax tree"]
-    for _, old, _, new in neutral_parts(file, python_form, rename):
-        was = [old_notes[x["no"]] for x in old if x["no"] in old_notes]
-        now = [new_notes[x["no"]] for x in new if x["no"] in new_notes]
-        if any(TOOL.search(note) for note in was + now) or script and (was != now or any(
-                x["text"].strip()[:1] in ("", "#") for x in old + new)):
-            suspect(old + new, "This comment may be an instruction to a tool, not just text")
-        elif rename:
-            also = "the layout" if [rename(note) for note in was] == now else "a comment"
-            fold(old + new, "rename", f"{names}, and {also} changed", checks)
-        elif was == now:
-            fold(old + new, "format", "Same Python code, different layout", [*checks, "No comment changed"])
-        else:
-            fold(old + new, "comment", "Only comments differ",
-                 [*checks, "No comment looks like a tool instruction (noqa, type:, pragma, ...)"])
+        if ext(file) == ".json" and file["old_text"] is not None and file["old"] and file["new"]:
+            parts = [part for run in file["runs"] for part in open_parts(run)]
+            for _, old, _, new in neutral_parts(file, json_form, parts):
+                fold(old + new, "format", "Same JSON data, other layout",
+                     ["Old file with only the folded lines put in: same data. New file with only the folded lines taken out: same data",
+                      "Compared: key order, repeated keys, and how numbers are written"])

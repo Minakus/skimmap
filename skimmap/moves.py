@@ -5,12 +5,15 @@ from difflib import SequenceMatcher
 from .bracemoves import brace_blocks, brace_doubt
 from .braces import SCRIPT
 from .jsnames import declared
-from .model import ext, fold, is_open, suspect, texts
+from .model import ext, glance, is_open, suspect, texts
 from .neutral import python_tree
-from .pyfacts import bindings
+from .pyfacts import bindings, reads
 from .pymoves import python_blocks, python_doubt
 from .users import missed, questions
 from .world import words
+
+
+UNSEEN = "Not checked: values that change while the program runs, circular imports, frameworks that look names up"
 
 
 def _blocks(files, side):
@@ -36,7 +39,7 @@ def edits(old, new):
     return [x for op, a, b, c, d in pairs if op != "equal" for x in old[a:b] + new[c:d]]
 
 
-def fold_moves(files, world):
+def judge_moves(files, world):
     gone, came = _blocks(files, "old"), _blocks(files, "new")
     trees = [{f[s]: python_tree(f[s + "_text"]) for f in files if f[s] and ext(f) == ".py" and f[s + "_text"] is not None}
              for s in ("old", "new")]
@@ -46,15 +49,15 @@ def fold_moves(files, world):
         (old_file, old), (new_file, new) = gone[key][0], came[key][0]
         if len(gone[key]) == len(came[key]) == 1 and old[0]["run"] is not new[0]["run"]:
             changed = edits(old, new)
-            if len(changed) <= max(4, (len(old) + len(new)) // 5):  # otherwise it is a rewrite, not a move
+            if len(changed) < len(old) + len(new) and len(changed) <= max(4, (len(old) + len(new)) // 5):  # otherwise it is a rewrite, not a move
                 pairs.append((key, old_file, old, new_file, new, changed))
     pairs.sort(key=lambda p: (p[3]["new"], p[4][0]["no"]))
     held, asked = {}, set()
-    for (name, python), old_file, *_ in (p for p in pairs if p[1] is not p[3]):
-        path = old_file["old"]
-        if path not in held:
-            held[path] = set(bindings(trees[0][path]) if python else declared(path, old_file["old_text"]))
-        asked |= questions(name, path, held[path])
+    for (name, python), old_file, _, new_file, *_ in (p for p in pairs if p[1] is not p[3]):
+        for path, tree, text in ((old_file["old"], trees[0], old_file["old_text"]), (new_file["new"], trees[1], new_file["new_text"])):
+            if path not in held:
+                held[path] = set(bindings(tree[path]) if python else declared(path, text))
+            asked |= questions(name, path, held[path])
     outside = world["ask"](asked) if asked else {}
     for (name, python), old_file, old, new_file, new, changed in pairs:
         spot = f"{old_file['old']}:{old[0]['no']} to {new_file['new']}:{new[0]['no']}"
@@ -62,11 +65,14 @@ def fold_moves(files, world):
             doubt, checks = python_doubt(name, old_file, new_file, trees, renamed, world)
         else:
             doubt, checks = brace_doubt(name, old_file, new_file, texts(new), world)
+        used = set()
+        if old_file is not new_file:
+            said = reads(trees[0][old_file["old"]], name) if python else {w for t in texts(old) for w in words(t)}
+            used = (held[old_file["old"]] | held[new_file["new"]]) & said - {name}
         if not doubt and old_file is not new_file:
-            used = held[old_file["old"]] & {w for t in texts(old) for w in words(t)}
             is_class = python and any(t.startswith("class ") for t in texts(old))
             doubt = missed(name, used, is_class, old_file, new_file, files, outside, world)
-            checks = checks + [f"No other file takes `{name}` from {old_file['old']}, or replaces what it uses there"]
+            checks = checks + [f"No file was found that imports `{name}` from {old_file['old']} or assigns to what it uses"]
         if doubt:
             suspect(old + new, f"`{name}` moved from {spot}, but {doubt}")
             continue
@@ -74,5 +80,5 @@ def fold_moves(files, world):
         for x in changed:
             x["moved"] = (old, new)
         suspect(changed, f"`{name}` moved from {spot} and was edited on the way")
-        fold(old + new, "moved", f"`{name}` moved from {spot}"
-             + (", with edits that are shown" if changed else ""), [same, *checks])
+        glance(old + new, "moved", f"`{name}` moved from {spot}" + (", edits are shown above" if changed else "")
+               + (". It uses " + ", ".join(f"`{x}`" for x in sorted(used)) if used else ""), [same, *checks, UNSEEN])

@@ -3,13 +3,14 @@
 import re
 
 from . import gitio
-from .braces import fold_blank, fold_braces
-from .generated import fold_generated
-from .model import lines_of, rebuild, suspect
-from .moves import fold_moves
-from .neutral import fold_neutral
+from .braces import glance_blank, glance_braces
+from .generated import judge_generated
+from .model import ext, lines_of, rebuild, suspect
+from .moves import judge_moves
+from .neutral import fold_json
 from .parse import parse
-from .renames import fold_renames
+from .pyfold import fold_blank_python, fold_python
+from .renames import judge_renames
 from .world import make_world
 
 # Characters that do not show, or that make text read in another order than it runs.
@@ -56,21 +57,25 @@ def classify(files, top=None, tree=None):
                 bad = HIDDEN.search(x["text"][:-1] if x["text"].endswith("\r") else x["text"])
                 if bad:
                     suspect([x], f"Hidden character U+{ord(bad[0]):04X}")
-    fold_generated(files)
-    fold_neutral(files)
-    fold_braces(files)
-    fold_renames(files, world)
-    fold_moves(files, world)
-    fold_blank(files)
+    judge_generated(files, world)
+    fold_json(files)
+    for file in files:
+        if ext(file) in (".py", ".pyi") and file["old_text"] is not None and file["old"] and file["new"]:
+            fold_python(file)
+    glance_braces(files)
+    judge_renames(files, world)
+    judge_moves(files, world)
+    fold_blank_python(files)
+    glance_blank(files)
     return check_balance(files)
 
 
 def check_balance(files):
-    """Every changed line is read, suspect or folded, and folded lines are listed exactly once."""
+    """Every changed line has one state, and every line that is not shown in full is listed exactly once."""
     lines = lines_of(files)
     folds = list({id(x["fold"]): x["fold"] for x in lines if x["fold"]}.values())
-    count = {s: sum(x["state"] == s for x in lines) for s in ("read", "suspect", "folded")}
+    count = {s: sum(x["state"] == s for x in lines) for s in ("read", "suspect", "glance", "folded")}
     listed = [id(x) for f in folds for x in f["lines"]]
-    if sum(count.values()) != len(lines) or len(listed) != len(set(listed)) or len(listed) != count["folded"]:
+    if sum(count.values()) != len(lines) or len(listed) != len(set(listed)) or len(listed) != count["folded"] + count["glance"]:
         raise AssertionError(f"line accounting is broken: {count}, {len(lines)} lines, {len(listed)} listed")
     return {"files": files, "folds": folds, "count": count, "total": len(lines)}

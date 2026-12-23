@@ -104,7 +104,7 @@ def _script(name, old_file, new_file, body, checks, world):
     for word in sorted(js_words(text) - {name}):
         if not same_word(word, was, now, homes, sure, frozenset({name})):
             return f"`{word}` may not be the same thing in {paths[1]}", []
-        same += [f"`{word}` leads to the same definition in both files"] if word in was else []
+        same += [f"`{word}` has the same definition text, or the same import, in both files"] if word in was else []
     if old_file["new"] and name not in sure_names(old_file["new"], old_file["new_text"]) \
             and name in js_words("\n".join(old_file["new_text"])):
         return f"{old_file['new']} still uses `{name}` but no longer declares it", []

@@ -94,7 +94,9 @@ def python_doubt(name, old_file, new_file, trees, moved, world):
         if len(items) > 1 or any(item is None or item.lineno > node.lineno for item in items):
             return f"it needs `{used}` at import, which is set later or more than once", []
     if old_file is new_file:
-        return None, ["Defined once before and once after", "Nothing needs it at import before its new place"]
+        if "*" in was or "*" in now:
+            return "the file uses `import *`, which may bring in the same name", []
+        return None, ["Defined once before and once after", "Nothing at the top level of the file needs it before its new place"]
     return _elsewhere(name, old_node, node, (old_file, new_file), (was, now), trees, moved, world)
 
 
@@ -137,5 +139,5 @@ def _elsewhere(name, old_node, node, files, binds, trees, moved, world):
     left = trees[1].get(old_file["new"]) if old_file["new"] else None
     if left and name not in bindings(left) and name in loads(left):
         return f"{old_file['new']} still uses `{name}` but no longer defines it", []
-    checks = ["Defined once before and once after", "Nothing needs it at import before its new place"]
-    return None, checks + [f"`{x}` leads to the same definition in both files" for x in same]
+    checks = ["Defined once before and once after", "Nothing at the top level of the file needs it before its new place"]
+    return None, checks + [f"`{x}` has the same definition text, or the same import, in both files" for x in same]

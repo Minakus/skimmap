@@ -13,7 +13,8 @@ NAME = r"([A-Za-z_$][\w$]*)"
 DECLARE = re.compile(r"(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?"
                      r"(const|let|var|function\s*\*?|class|type|interface|enum|namespace)\s+" + NAME)
 FIXED = re.compile(r"(?:type|interface) .*|const " + NAME + r"(?:: \w+)? = (?:-?[\d.]+|'[^'\\]*'|\"[^\"\\]*\"|true|false|null);?", re.S)
-FROM = re.compile(r"import\s+(?:type\s+)?(.*?)\s*from\s*['\"]([^'\"]+)['\"]", re.S)
+FROM = re.compile(r"\bimport\s+(?:type\s+)?([\w$*{},\s]+?)\s*from\s*['\"]([^'\"\n]+)['\"][ \t]*;?")
+NOTE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|//[^\n]*|/\*[\s\S]*?\*/")
 REQUIRE = re.compile(r"const\s+(?:" + NAME + r"|\{([^{}=]*)\})\s*=\s*require\(\s*['\"]([^'\"]+)['\"]\s*\);?")
 KEYWORDS = set("as async await break case catch const continue debugger default delete do else export extends finally for from"
                " function if import in instanceof let new of return static super switch throw try typeof var void while with yield"
@@ -21,6 +22,14 @@ KEYWORDS = set("as async await break case catch const continue debugger default 
 WORDS = re.compile(r"(?:(?<![\w$.])|(?<=\.\.\.))[A-Za-z_$][\w$]*")
 BINDS = re.compile(r"\b(?:var|function\s*\*?|class)\s+([A-Za-z_$][\w$]*)|([A-Za-z_$][\w$]*)\s*=(?![=>])")
 PLACE = re.compile(r"\bthis\b|\barguments\b|import\.meta|__dirname|__filename|\brequire\s*\(|\bimport\s*\(|['\"`]\.\.?/")
+
+
+@lru_cache(maxsize=512)
+def read_imports(lines):
+    """Split a file into its import statements and the rest, with comments taken out first."""
+    text = "\n".join(lines)
+    text = NOTE.sub(lambda m: m[0] if m[0][:1] in "\"'`" else " ", text)
+    return list(FROM.finditer(text)), chunks([x if x.strip() else "" for x in FROM.sub("", text).split("\n")])
 
 
 def js_words(text):
@@ -66,12 +75,13 @@ def declared(path, lines):
 @lru_cache(maxsize=512)
 def _declared(path, lines):
     found = {}
-    for chunk in chunks(lines):
-        source, plain, require = FROM.match(chunk), DECLARE.match(chunk), REQUIRE.fullmatch(chunk)
-        if source:
-            for word, what in imported(path, source):
-                found.setdefault(word, []).append(what)
-        elif require:
+    sources, rest = read_imports(lines)
+    for source in sources:
+        for word, what in imported(path, source):
+            found.setdefault(word, []).append(what)
+    for chunk in rest:
+        plain, require = DECLARE.match(chunk), REQUIRE.fullmatch(chunk)
+        if require:
             place = _place(path, require[3])
             for part in [require[1] + ":*"] if require[1] else filter(str.strip, require[2].split(",")):
                 wanted, _, word = part.partition(":") if require[2] else (require[1], "", "*")
@@ -83,7 +93,7 @@ def _declared(path, lines):
             found.setdefault(plain[2], []).append(("text", chunk))
         elif plain and plain[1] in ("class", "enum", "namespace"):
             found.setdefault(plain[2], []).append(None)
-        elif re.match(r"(export|const|let|var|import|type|interface|async|function)\b", chunk):
+        elif re.match(r"(export|const|let|var|import|type|interface|async|function)\b", chunk) or re.search(r"\bimport\s+[\w{*]", chunk):
             for word in js_words(chunk):  # perhaps several names, or more than one statement
                 found.setdefault(word, []).append(None)
         else:
@@ -98,11 +108,11 @@ def _declared(path, lines):
 def sure_names(path, lines):
     """Words that the top level surely declares, unlike words that only stand in an unclear statement."""
     found = set()
-    for chunk in chunks(lines):
-        source, plain, spread = FROM.match(chunk), DECLARE.match(chunk), re.match(r"(?:const|let|var)\s*\{([^{}=]*)\}\s*=", chunk)
-        if source:
-            found |= {word for word, _ in imported(path, source)}
-        elif plain:
+    sources, rest = read_imports(tuple(lines))
+    found |= {word for source in sources for word, _ in imported(path, source)}
+    for chunk in rest:
+        plain, spread = DECLARE.match(chunk), re.match(r"(?:const|let|var)\s*\{([^{}=]*)\}\s*=", chunk)
+        if plain:
             found.add(plain[2])
         elif spread:
             found |= {part.split(":")[-1].strip() for part in spread[1].split(",")}
