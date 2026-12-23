@@ -146,6 +146,8 @@ HONEST = [
     ("comment", "JS comment", {"s.js": "// old words\nrun();\n"}, {"s.js": "// better words, really\nrun();\n"}, 1.0),
     ("lock", "version bump", LOCK, edit(LOCK, *BUMP), 0.7),
     ("generated", "source changed too", PROTO, edit(PROTO, ("user.proto", "name", "full_name"), ("user_pb.py", '"name"', '"full_name"')), 0.5),
+    ("rename", "a word of the licence text", {"a.py": "def warranty(q):\n    return q\n\n\nwarranty(1)\n", "LICENSE": "without warranty of any kind\n"},
+     {"a.py": "def promise(q):\n    return q\n\n\npromise(1)\n"}, 1.0),
     ("rename", "JS name that only Python has as a builtin", {"a.js": "function total(q) {\n  return q;\n}\ntotal(1);\n"}, {"a.js": "function sum(q) {\n  return q;\n}\nsum(1);\n"}, 1.0),
     ("generated", "source in the same folder", {"api/user.proto": "a\n", "billing/user.proto": "a\n", "api/user_pb.py": "# Code generated. DO NOT EDIT.\n# source: user.proto\nA = 1\n"},
      {"api/user.proto": "b\n", "api/user_pb.py": "# Code generated. DO NOT EDIT.\n# source: user.proto\nA = 2\n"}, 0.5),

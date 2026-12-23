@@ -25,7 +25,7 @@ def has(text, word):
 
 
 def is_doc(path):
-    return posixpath.splitext(path)[1].lower() in DOCS
+    return posixpath.splitext(path)[1].lower() in DOCS or posixpath.basename(path) in ("LICENSE", "COPYING", "NOTICE", "AUTHORS")
 
 
 def make_world(files, top, tree):

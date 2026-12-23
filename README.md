@@ -99,12 +99,12 @@ break skimmap. "Honest changes" are everyday edits that should not need full rea
 | Bugs that look like | Planted | Skipped | Shown in full | Only behind a summary | Honest changes | Lines you need not read in full |
 |---|---:|---:|---:|---:|---:|---:|
 | Moved code | 90 | 0 | 90 | 0 | 21 | 91% |
-| Renames | 65 | 0 | 65 | 0 | 17 | 98% |
+| Renames | 65 | 0 | 65 | 0 | 18 | 98% |
 | Layout | 19 | 0 | 18 | 1 | 6 | 100% |
 | Comments | 28 | 0 | 25 | 3 | 2 | 100% |
 | Lock files | 15 | 0 | 15 | 0 | 1 | 75% |
 | Generated files | 3 | 0 | 3 | 0 | 2 | 50% |
-| **Total** | **220** | **0** | **216** | **4** | **49** | **92%** |
+| **Total** | **220** | **0** | **216** | **4** | **50** | **92%** |
 
 Four bugs stand behind a summary: three comments that talk to a tool, and a blank line inside such a comment. More than
 100 further tests check lock files in every format above, honest ones and tampered ones.
