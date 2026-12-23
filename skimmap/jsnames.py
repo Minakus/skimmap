@@ -5,6 +5,7 @@ Everything unclear is recorded as None, which makes every question about that wo
 """
 import posixpath
 import re
+from collections import Counter
 from functools import lru_cache
 
 from .braces import SCRIPT
@@ -105,10 +106,21 @@ def _declared(path, lines):
     return found
 
 
+@lru_cache(maxsize=512)
+def times_declared(lines):
+    """How often each name is declared at the start of a line."""
+    return Counter(found[2] for found in map(DECLARE.match, lines) if found)
+
+
 def sure_names(path, lines):
     """Words that the top level surely declares, unlike words that only stand in an unclear statement."""
+    return _sure_names(path, tuple(lines))
+
+
+@lru_cache(maxsize=512)
+def _sure_names(path, lines):
     found = set()
-    sources, rest = read_imports(tuple(lines))
+    sources, rest = read_imports(lines)
     found |= {word for source in sources for word, _ in imported(path, source)}
     for chunk in rest:
         plain, spread = DECLARE.match(chunk), re.match(r"(?:const|let|var)\s*\{([^{}=]*)\}\s*=", chunk)

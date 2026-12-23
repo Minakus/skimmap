@@ -11,6 +11,7 @@ import json
 import re
 import tokenize
 import warnings
+from functools import lru_cache
 
 from .model import ext, fold, open_parts, splice, texts
 
@@ -26,10 +27,15 @@ PLAIN = re.compile(r"# [A-Z]?[a-z']+,?(?: (?:[A-Z]?[a-z']+|[A-Z]|\d+)[,.!?]?){2,
 
 
 def python_tree(lines):
+    return _tree("\n".join(lines) + "\n")
+
+
+@lru_cache(maxsize=256)
+def _tree(text):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         try:
-            return ast.parse("\n".join(lines) + "\n")
+            return ast.parse(text)
         except CANNOT_PARSE:
             return None
 
@@ -90,6 +96,14 @@ def python_comments(lines):
         return None
 
 
+def _bare(lines, form):
+    """What must be equal for `form` to be equal, without parsing. None if a quick look cannot tell."""
+    text = "".join(lines)
+    if form is json_form or "#" in text or "\\" in text:
+        return None
+    return re.sub(r"\s" if form is python_form else r"[\s\"'(),]", "", text)
+
+
 def neutral_parts(file, form, parts, done=(), rename=None):
     """Those parts of the diff that leave `form` alone, together with the parts in `done`.
 
@@ -109,17 +123,21 @@ def neutral_parts(file, form, parts, done=(), rename=None):
         return (form(splice(old, [(at, len(a), texts(b)) for at, a, _, b in some])) == want_old
                 and form(splice(new, [(at, len(b), was(a)) for _, a, at, b in some])) == want_new)
 
+    odd = {id(a or b) for _, a, _, b in parts if _bare(was(a), form) != _bare(texts(b), form)}
+
     def search(some):
         if not some or left[0] <= 0:
             return []
-        if same(some):
+        if not any(id(a or b) in odd for _, a, _, b in some) and same(some):
             return some
         if len(some) == 1:
             i, a, j, b = some[0]
             half = len(a) // 2
             if len(a) != len(b) or not half:
                 return []
-            return search([(i, a[:half], j, b[:half])]) + search([(i + half, a[half:], j + half, b[half:])])
+            halves = [(i, a[:half], j, b[:half]), (i + half, a[half:], j + half, b[half:])]
+            odd.update(id(x or y) for _, x, _, y in halves if _bare(was(x), form) != _bare(texts(y), form))
+            return search(halves[:1]) + search(halves[1:])
         half = len(some) // 2
         return search(some[:half]) + search(some[half:])
 

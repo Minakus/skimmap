@@ -8,7 +8,7 @@ import posixpath
 import re
 
 from .braces import PIECE, SCRIPT, known_lines
-from .jsnames import DECLARE, NAME, PLACE, declared, js_words, same_word, sure_names
+from .jsnames import NAME, PLACE, declared, js_words, same_word, sure_names, times_declared
 from .model import ext
 from .world import nearest
 
@@ -50,8 +50,8 @@ def brace_doubt(name, old_file, new_file, body, world):
     """Return (why the move may change behaviour or None, what was checked)."""
     script = ext(old_file) in SCRIPT
     for file, side in ((old_file, "old_text"), (new_file, "new_text")):
-        heads = [DECLARE.match(x) for x in file[side]] if script else brace_blocks(file, file[side])
-        if sum(bool(h) and name == h[2 if script else 0] for h in heads) != 1:
+        times = times_declared(tuple(file[side]))[name] if script else sum(name == b[0] for b in brace_blocks(file, file[side]))
+        if times != 1:
             return f"`{name}` is declared more than once in the file", []
     if name == "init" or any(re.match(r"//\S", x) for x in body):
         return "it runs on its own or carries a tool instruction", []

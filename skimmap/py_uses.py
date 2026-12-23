@@ -2,6 +2,7 @@
 """Small questions about Python files that the rename rule asks."""
 import ast
 import posixpath
+from functools import lru_cache
 
 from .neutral import python_tree
 from .pyfacts import DEFS, tail
@@ -29,6 +30,21 @@ def stem_defines(files, side, module, name):
     return False
 
 
+def index(tree):
+    """Map each name to the nodes it occurs in, in whatever role."""
+    found = {}
+    for x in ast.walk(tree):
+        names = [getattr(x, k, None) for k in ("name", "id", "arg", "attr", "asname", "rest")] + list(getattr(x, "kwd_attrs", ()))
+        if isinstance(x, (ast.alias, ast.ImportFrom)):
+            names += (getattr(x, "name", None) or getattr(x, "module", None) or "").split(".")
+        elif isinstance(x, ast.Constant) and isinstance(x.value, (str, bytes)):
+            names += words(x.value if isinstance(x.value, str) else x.value.decode("latin-1"))
+        for name in {n for n in names if n}:
+            found.setdefault(name, []).append(x)
+    return found
+
+
+@lru_cache(maxsize=64)
 def bound(tree):
     """Every name that something in the file defines, assigns or imports."""
     found = set()

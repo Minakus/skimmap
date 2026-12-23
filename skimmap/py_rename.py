@@ -4,7 +4,7 @@ import ast
 
 from .neutral import python_tree
 from .pyfacts import DEFS, FUNCTIONS, PLAIN_BASES, odd_decorators, tail
-from .py_uses import bound, built_on, docstrings, parents_of, passed_on, reads_names, stem_defines
+from .py_uses import bound, built_on, docstrings, index, parents_of, passed_on, reads_names, stem_defines
 from .world import FOUND_BY_NAME, has, words
 
 LOOKUPS = {"locals", "vars", "globals", "eval", "exec", "getattr", "setattr", "hasattr", "delattr"}
@@ -15,16 +15,17 @@ def python_objection(file, side, name, files, cache, world):
     key = (id(file), side)
     if key not in cache:
         tree = python_tree(file[side + "_text"])
-        cache[key] = tree and (tree, parents_of(tree), docstrings(tree))
+        cache[key] = tree and (tree, index(tree), parents_of(tree), docstrings(tree))
     if not cache[key]:
         return None, f"{file[side]} does not parse as Python", False
-    tree, parents, docs = cache[key]
+    tree, named, parents, docs = cache[key]
+    nodes = named.get(name, [])
     where, used, why = None, False, None
-    if side == "new" and name not in bound(tree) and any(isinstance(x, ast.Name) and x.id == name for x in ast.walk(tree)):
+    if side == "new" and name not in bound(tree) and any(isinstance(x, ast.Name) and x.id == name for x in nodes):
         why = f"{file[side]} uses it without defining or importing it"
-    if any(isinstance(x, ast.alias) and x.name == "*" for x in ast.walk(tree)):
+    if "*" in bound(tree):
         why = why or f"{file[side]} uses `import *`, which can bring in the same name"
-    for x in ast.walk(tree):
+    for x in nodes:
         above = parents.get(id(x))
         spot = f"{file[side]}:{getattr(x, 'lineno', 1)}"
         if isinstance(x, DEFS) and x.name == name:
@@ -78,8 +79,9 @@ def python_objection(file, side, name, files, cache, world):
                 why = why or f"it is part of a match pattern ({spot})"
         elif id(x) in docs and isinstance(x.value, str) and name in words(x.value) and has(world["text"](side), "__doc__"):
             why = why or f"it also appears in a text that is printed through `__doc__` ({spot})"
-        if isinstance(x, ast.Name) and x.id in {"locals", "vars", "globals", "eval", "exec"}:
-            why = why or f"{file[side]} looks names up with `{x.id}`"
+    for lookup in ("locals", "vars", "globals", "eval", "exec"):
+        if lookup in named:
+            why = why or f"{file[side]} looks names up with `{lookup}`"
     return where, why, used
 
 

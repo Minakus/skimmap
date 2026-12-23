@@ -90,7 +90,7 @@ package is good.
 
 That is the question that matters for a tool like this, so it is what the tests are about. Each planted bug is a change that
 looks boring and is not: one flipped sign in a moved function, a moved function that now reads another constant, a hash
-that changed for the same version. Most of them got past an earlier version, in reviews by AI models that were told to
+that changed for the same version. More than half got past an earlier version, in reviews by AI models that were told to
 break skimmap. "Honest changes" are everyday edits that should not need full reading.
 
 <!-- python tools/scoreboard.py -->

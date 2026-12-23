@@ -39,6 +39,7 @@ def top(node):
     return min([node.lineno, *(d.lineno for d in getattr(node, "decorator_list", []))])
 
 
+@lru_cache(maxsize=65536)
 def loads(node):
     """Names a piece of code reads, including names inside quoted annotations."""
     found = set()
@@ -51,12 +52,12 @@ def loads(node):
             for text in ast.walk(note) if isinstance(note, ast.AST) else ():
                 if isinstance(text, ast.Constant) and isinstance(text.value, str):
                     found |= words(text.value)
-    return found
+    return frozenset(found)
 
 
 def reads(tree, name):
     """Names that a top-level definition reads."""
-    return next((loads(x) for x in tree.body if isinstance(x, DEFS) and x.name == name), set())
+    return next((loads(x) for x in tree.body if isinstance(x, DEFS) and x.name == name), frozenset())
 
 
 def locals_of(node):

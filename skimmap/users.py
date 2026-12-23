@@ -7,6 +7,7 @@ something in the old file (`utils.LIMIT = 0`, `patch("utils.LIMIT")`) that the f
 import ast
 import posixpath
 import re
+from functools import lru_cache
 
 from .jsnames import SCRIPT, imported, read_imports, sure_names
 from .neutral import python_tree
@@ -22,25 +23,29 @@ def _last(module):
     return (module or "").rpartition(".")[2]
 
 
-def _python_takes(tree, text, name, word, package):
-    """`word` is the old module's own name; `package` is True when the old file is an __init__.py."""
-    elsewhere = set()
+@lru_cache(maxsize=256)
+def _python_index(tree):
+    """What `_python_takes` needs to know about a file: its imports, its attributes, and the words in its strings."""
+    imports, attributes, strings = [], {}, set()
     for x in ast.walk(tree):
         if isinstance(x, ast.ImportFrom):
-            old = _last(x.module) == word or package and not x.module
-            if old and any(a.name in (name, "*") for a in x.names):
-                return True
-            elsewhere |= {a.asname or a.name for a in x.names if a.name != word}
+            imports.append((_last(x.module), {a.name for a in x.names}, {a.asname or a.name: a.name for a in x.names}))
         elif isinstance(x, ast.Import):
-            elsewhere |= {a.asname for a in x.names if a.asname and _last(a.name) != word}
-    if not has(text, word):
-        return False
-    for x in ast.walk(tree):
-        if isinstance(x, ast.Attribute) and x.attr == name and getattr(x.value, "id", None) not in elsewhere:
-            return True
-        if isinstance(x, ast.Constant) and isinstance(x.value, str) and "\n" not in x.value and name in words(x.value):
-            return True
-    return False
+            imports.append((None, set(), {a.asname: _last(a.name) for a in x.names if a.asname}))
+        elif isinstance(x, ast.Attribute):
+            attributes.setdefault(x.attr, set()).add(getattr(x.value, "id", None))
+        elif isinstance(x, ast.Constant) and isinstance(x.value, str) and "\n" not in x.value:
+            strings |= words(x.value)
+    return imports, attributes, strings
+
+
+def _python_takes(tree, text, name, word, package):
+    """`word` is the old module's own name; `package` is True when the old file is an __init__.py."""
+    imports, attributes, strings = _python_index(tree)
+    if any((module == word or package and module == "") and {name, "*"} & names for module, names, _ in imports):
+        return True
+    elsewhere = {local for _, _, taken in imports for local, wanted in taken.items() if wanted != word}
+    return has(text, word) and (name in strings or bool(attributes.get(name, set()) - elsewhere))
 
 
 def _script_takes(path, text, name, word, package):
