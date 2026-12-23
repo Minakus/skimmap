@@ -1,15 +1,25 @@
 # Author: Minakus
 """Find top-level functions and classes that left one place and arrived in another."""
-import ast
 import re
 from difflib import SequenceMatcher
 
 from .bracemoves import brace_blocks, brace_doubt
 from .braces import SCRIPT
+from .jsnames import declared
 from .model import ext, fold, is_open, suspect, texts
 from .neutral import python_tree
-from .pyfacts import bindings, words
+from .pyfacts import bindings
 from .pymoves import python_blocks, python_doubt
+from .rename_rules import FOUND_BY_NAME
+from .world import others, stem, words
+
+PICKLES = {"pickle", "cloudpickle", "dill", "shelve", "joblib"}
+
+
+def path_read(text):
+    """Does this code look at the module path of an object, itself or by pickling it?"""
+    found = words(text)
+    return bool(PICKLES & found or "__module__" in found)
 
 
 def _blocks(files, side):
@@ -35,12 +45,11 @@ def edits(old, new):
     return [x for op, a, b, c, d in pairs if op != "equal" for x in old[a:b] + new[c:d]]
 
 
-def fold_moves(files, tree_known, ask):
-    """`ask(names)` maps each name to the files outside the diff that mention it."""
+def fold_moves(files, world):
     gone, came = _blocks(files, "old"), _blocks(files, "new")
     trees = [{f[s]: python_tree(f[s + "_text"]) for f in files if f[s] and ext(f) == ".py" and f[s + "_text"] is not None}
              for s in ("old", "new")]
-    paths = {f["old"]: f["new"] for f in files if f["old"]}
+    renamed = {f["old"]: f["new"] for f in files if f["old"]}
     pairs = []
     for key in gone.keys() & came.keys():
         (old_file, old), (new_file, new) = gone[key][0], came[key][0]
@@ -48,20 +57,24 @@ def fold_moves(files, tree_known, ask):
             changed = edits(old, new)
             if len(changed) <= max(4, (len(old) + len(new)) // 5):  # otherwise it is a rewrite, not a move
                 pairs.append((key, old_file, old, new_file, new, changed))
-    asked = {p[1]["old"]: p[0][1] for p in pairs if p[1] is not p[3]}
-    names = {p[0][0] for p in pairs} | {_stem(p) for p in asked}
-    names |= {n for path, python in asked.items() if python for n in bindings(trees[0][path])}
-    outside = ask(names) if asked else {}
-    for (name, python), old_file, old, new_file, new, changed in sorted(pairs, key=lambda p: (p[3]["new"], p[4][0]["no"])):
+    pairs.sort(key=lambda p: (p[3]["new"], p[4][0]["no"]))
+    held, asked = {}, set()
+    for (name, python), old_file, *_ in (p for p in pairs if p[1] is not p[3]):
+        path = old_file["old"]
+        if path not in held:
+            held[path] = set(bindings(trees[0][path]) if python else declared(path, old_file["old_text"]))
+        asked |= {name, stem(path) or name} | held[path] | PICKLES
+    outside = world["ask"](asked) if asked else {}
+    for (name, python), old_file, old, new_file, new, changed in pairs:
         spot = f"{old_file['old']}:{old[0]['no']} to {new_file['new']}:{new[0]['no']}"
         if python:
-            doubt, checks = python_doubt(name, old_file, new_file, *trees, paths)
+            doubt, checks = python_doubt(name, old_file, new_file, trees, renamed, world)
         else:
-            doubt, checks = brace_doubt(name, old_file, new_file, texts(new))
+            doubt, checks = brace_doubt(name, old_file, new_file, texts(new), world)
         if not doubt and old_file is not new_file:
-            doubt, checks = _outside(name, old_file, trees, tree_known, outside, checks)
-            if python and not doubt:
-                doubt = _patched(old, old_file, new_file, files, trees, outside)
+            used = held[old_file["old"]] & {w for t in texts(old) for w in words(t)}
+            doubt = _missed(name, used, python, old_file, new_file, files, outside, world)
+            checks = checks + [f"No other file takes `{name}` from {old_file['old']}, or replaces what it uses there"]
         if doubt:
             suspect(old + new, f"`{name}` moved from {spot}, but {doubt}")
             continue
@@ -73,36 +86,30 @@ def fold_moves(files, tree_known, ask):
              + (", with edits that are shown" if changed else ""), [same, *checks])
 
 
-def _stem(path):
-    """The word other files use to import this one."""
-    folder, _, name = path.rpartition("/")
-    stem = name.split(".")[0]
-    return folder.rpartition("/")[2] if stem in ("__init__", "index") else stem
-
-
-def _outside(name, old_file, trees, tree_known, outside, checks):
-    """A function that left its file must not be missed by files the diff does not show."""
-    if not tree_known or outside is None:
-        return "the rest of the repository could not be checked", []
-    left = trees[1].get(old_file["new"]) if old_file["new"] else None
-    if left and name in bindings(left):
-        return None, checks + [f"`{name}` can still be imported from {old_file['new']}"]
-    used, stem = sorted(outside.get(name, ())), _stem(old_file["old"])
-    if used and outside.get(stem) and ext(old_file) != ".go":
-        return f"{used[0]} also mentions `{name}` and is not in this diff", []
-    return None, checks + [f"No file outside this diff mentions both `{stem}` and `{name}`"]
-
-
-def _patched(old, old_file, new_file, files, trees, outside):
-    """A test or a settings file may set `utils.LIMIT` from outside; the moved code would no longer see it."""
-    used, stem = {w for t in texts(old) for w in words(t)}, _stem(old_file["old"])
-    held = {n for n, items in bindings(trees[0][old_file["old"]]).items() if isinstance(items[0], (ast.Assign, ast.AnnAssign))}
-    for name in sorted(used & held):
-        near = sorted(outside.get(stem, set()) & outside.get(name, set()))
-        for file in files:
-            whole = "\n".join(file["new_text"] or ())
-            if file not in (old_file, new_file) and stem in words(whole) and re.search(rf"[.'\"]{name}\b", whole):
-                near.append(file["new"])
-        if near:
-            return f"{near[0]} may set `{name}` in {old_file['old']}, which it no longer reads"
+def _missed(name, used, python, old_file, new_file, files, outside, world):
+    """Who else counts on the function being in its old file, or on changing what it uses there?"""
+    if not world["known"]:
+        return "the rest of the repository could not be checked"
+    if old_file["old"].endswith(".go"):
+        return None  # one package, wherever the file is
+    if FOUND_BY_NAME.match(name) and not (python and name.startswith("test")):  # tests have their own check
+        return "a framework may look for this name in the old file"
+    if python and any(path_read(text) for _, text in others(files)) or python and PICKLES & set(outside):
+        return "stored data or a lookup may hold the module name it had before"
+    left, word = old_file["new_text"] or [], stem(old_file["old"])
+    there = declared(old_file["new"], left) if not python and left else bindings(python_tree(left)) if left and python_tree(left) else {}
+    near = others(files, old_file, new_file)
+    if name not in there:
+        for path, text in near:
+            if name in words(text) and (word is None or word in words(text)):
+                return f"{path} may still take `{name}` from {old_file['old']}"
+        far = sorted(outside.get(name, ()))
+        if far and (word is None or outside.get(word)):
+            return f"{far[0]} also mentions `{name}` and is not in this diff"
+    for held in sorted(used):  # a test or a settings file may do `utils.LIMIT = 0`, or patch("utils.LIMIT")
+        poke = re.compile(rf"\.{re.escape(held)}\s*=(?!=)|[.'\"`]{re.escape(held)}['\"`]")
+        far = [(p, world["look"](p)) for p in sorted(outside.get(held, set()) & (outside.get(word, set()) if word else outside.get(held, set())))]
+        for path, text in near + far:
+            if (word is None or word in words(text)) and poke.search(text):
+                return f"{path} may replace `{held}` in {old_file['old']}, which this code no longer reads"
     return None

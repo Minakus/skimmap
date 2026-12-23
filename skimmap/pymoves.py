@@ -9,11 +9,14 @@ import builtins
 import posixpath
 
 from .neutral import python_tree
-from .pyfacts import DEFS, PLAIN_BASES, bindings, eager, loads, locals_of, odd_decorators, tail, top
+from .pyfacts import (DEFS, FUNCTIONS, PLAIN_BASES, bindings, defaults, eager, loads, locals_of, odd_decorators, tail,
+                      top)
+from .pyorigin import MODULE_BOUND, same_thing
+from .world import words
 
-MODULE_BOUND = {"__name__", "__file__", "__package__", "__doc__", "__spec__", "__path__", "globals", "locals",
-                "vars", "eval", "exec", "dir", "__import__"}
 EMPTY = ast.dump(ast.parse("def f(): pass").body[0].args)
+AROUND_TESTS = {"pytestmark", "autouse", "setup_module", "teardown_module", "setup_function", "teardown_function",
+                "setUpModule", "tearDownModule"}
 
 
 def python_blocks(lines):
@@ -29,65 +32,29 @@ def python_blocks(lines):
     return found
 
 
-def _module(path, item, alias):
-    """Where an import leads, as a slash path without .py, plus the name taken from it."""
-    if isinstance(item, ast.Import):
-        return alias.name.replace(".", "/") if alias.asname else alias.name, None
-    base = path
-    for _ in range(item.level):
-        base = posixpath.dirname(base)
-    name = (item.module or "").replace(".", "/")
-    return (posixpath.join(base, name) if item.level else name), alias.name
+def _import_time(tree, end):
+    """Names that run while the file is imported, before line `end`, followed through its own functions."""
+    todo, seen = set(), set()
+    for part in tree.body:
+        if part.lineno < end:
+            todo |= set().union(*map(loads, eager(part)), set()) if isinstance(part, DEFS) else loads(part)
+    inside = {x.name: x for x in tree.body if isinstance(x, DEFS)}
+    while todo:
+        name = todo.pop()
+        if name not in seen:
+            seen.add(name)
+            todo |= loads(inside[name]) if name in inside else set()
+    return seen
 
 
-def _find(path, name, trees):
-    """Follow a top-level name to ("def", path, node), ("constant", ...) or ("import", ...). None if unsure."""
-    found = bindings(trees[path]).get(name, []) if trees[path] else []
-    if len(found) != 1 or found[0] is None:
-        return None
-    item = found[0]
-    if isinstance(item, DEFS):
-        return ("def", path, item)
-    if isinstance(item, (ast.Import, ast.ImportFrom)):
-        alias = next(a for a in item.names if (a.asname or a.name.split(".")[0]) == name)
-        module, wanted = _module(path, item, alias)
-        for other in trees if wanted else ():  # follow the import into a file that this diff touches
-            stem = other[:-3].removesuffix("/__init__")
-            if stem == module or stem.endswith("/" + module):
-                rest = {k: v for k, v in trees.items() if k != path}
-                return _find(other, wanted, rest) if other != path else None
-        return ("import", module, wanted)
-    if getattr(item, "value", None) is not None and len(getattr(item, "targets", [0])) == 1:
-        try:
-            value = ast.literal_eval(item.value)
-        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
-            return None
-        if isinstance(value, (int, float, str, bytes, type(None))):  # two equal lists are still two lists
-            return ("constant", repr(value), None)
-    return None
+def _starts_with_text(tree):
+    first = tree.body[0] if tree and tree.body else None
+    return isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str)
 
 
-def _same_thing(name, paths, trees, moved, seen):
-    """Does `name` mean the same in both files? Definitions that exist twice are compared all the way down."""
-    was, now = (_find(p, name, t) for p, t in zip(paths, trees))
-    if was is None or now is None or was[0] != now[0]:
-        return False
-    if was[0] != "def":
-        return was == now
-    if moved.get(was[1], was[1]) == now[1] or name in seen:
-        return True  # one definition, reached by two routes; any edit to it is visible at its own place
-    if ast.dump(was[2]) != ast.dump(now[2]):
-        return False
-    inner = loads(was[2]) - locals_of(was[2]) - {was[2].name}
-    known = [set(bindings(t[x[1]])) for x, t in ((was, trees[0]), (now, trees[1]))]
-    return not inner & MODULE_BOUND and all(
-        x in known[0] and x in known[1] and _same_thing(x, (was[1], now[1]), trees, moved, seen | {name})
-        for x in inner if x in known[0] or x in known[1])
-
-
-def python_doubt(name, old_file, new_file, old_trees, new_trees, moved):
+def python_doubt(name, old_file, new_file, trees, moved, world):
     """Return (why the move may change behaviour or None, what was checked)."""
-    here, there = old_trees[old_file["old"]], new_trees[new_file["new"]]
+    here, there = trees[0][old_file["old"]], trees[1][new_file["new"]]
     was, now = bindings(here), bindings(there)
     old_node, node = (next(x for x in t.body if isinstance(x, DEFS) and x.name == name) for t in (here, there))
     if len(was[name]) != 1 or len(now[name]) != 1:
@@ -96,33 +63,36 @@ def python_doubt(name, old_file, new_file, old_trees, new_trees, moved):
         return f"its decorator `{odd_decorators(node)[0]}` runs at import, so order or place may matter", []
     if isinstance(node, ast.ClassDef) and (node.keywords or not {tail(b) for b in node.bases} <= PLAIN_BASES):
         return "its base class may keep a list of the classes built on it", []
-    if isinstance(node, ast.ClassDef) and any(isinstance(x, ast.Call) for part in node.body
-                                              if not isinstance(part, DEFS) for x in ast.walk(part)):
-        return "its class body calls something at import, so order or place may matter", []
-    for part in there.body:
-        if part.lineno < node.lineno and name in _runs_now(part):
-            return f"`{name}` is used at import before its new place, on line {part.lineno}", []
+    if any(isinstance(x, (ast.Call, ast.Attribute, ast.Subscript, ast.Await)) for part in defaults(node) for x in ast.walk(part)):
+        return "a default or a class field is worked out at import, so order or place may matter", []
+    if _starts_with_text(trees[0].get(new_file["old"])) and not _starts_with_text(there):
+        return "it now stands above the text that describes the module", []
+    if name in _import_time(there, node.lineno):
+        return f"`{name}` is needed at import, before its new place in the file", []
     for used in sorted(set().union(*map(loads, eager(node)), set())):
-        for item in now.get(used, []):
-            if item is None or item.lineno > node.lineno:
-                return f"it needs `{used}` at import, which is only set later in the file", []
+        items = now.get(used, [])
+        if len(items) > 1 or any(item is None or item.lineno > node.lineno for item in items):
+            return f"it needs `{used}` at import, which is set later or more than once", []
     if old_file is new_file:
-        return None, ["Defined once before and once after", "Nothing uses it at import before its new place"]
-    return _elsewhere(name, old_node, node, (old_file, new_file), (was, now), (old_trees, new_trees), moved)
+        return None, ["Defined once before and once after", "Nothing needs it at import before its new place"]
+    return _elsewhere(name, old_node, node, (old_file, new_file), (was, now), trees, moved, world)
 
 
-def _runs_now(part):
-    return set().union(*map(loads, eager(part)), set()) if isinstance(part, DEFS) else loads(part)
-
-
-def _elsewhere(name, old_node, node, files, binds, trees, moved):
+def _elsewhere(name, old_node, node, files, binds, trees, moved, world):
     """The extra checks for a move from one file to another."""
     (old_file, new_file), (was, now), same = files, binds, []
+    paths, here, there = (old_file["old"], new_file["new"]), trees[0][old_file["old"]], trees[1][new_file["new"]]
+    before = trees[0].get(new_file["old"])
+    if before and name not in bindings(before) and name in loads(before):
+        return f"{paths[1]} already used another `{name}`", []
     if name.lower().startswith("test"):
-        if not posixpath.basename(new_file["new"]).startswith("test_") or getattr(node, "args", None) and ast.dump(node.args) != EMPTY:
-            return "a test may not be found there, or may get other fixtures", []
+        around = AROUND_TESTS & words("\n".join(old_file["old_text"] + new_file["new_text"]))
+        apart = posixpath.dirname(paths[0]) != posixpath.dirname(paths[1])
+        if not posixpath.basename(paths[1]).startswith("test_") or around or apart or not isinstance(node, FUNCTIONS) \
+                or ast.dump(node.args) != EMPTY:
+            return "a test may not be found there, or may run in another setting", []
     futures = [sorted(a.name for x in t.body if isinstance(x, ast.ImportFrom) and x.module == "__future__"
-                      for a in x.names) for t in (trees[0][old_file["old"]], trees[1][new_file["new"]])]
+                      for a in x.names) for t in (here, there)]
     if futures[0] != futures[1]:
         return "the two files have different `from __future__` imports", []
     if "*" in was or "*" in now:
@@ -137,15 +107,15 @@ def _elsewhere(name, old_node, node, files, binds, trees, moved):
             continue
         if used not in now:
             if hasattr(builtins, used):
-                return f"`{used}` was redefined in {old_file['old']} but is the builtin in {new_file['new']}", []
-            return f"`{used}` is not defined in {new_file['new']}", []
+                return f"`{used}` was redefined in {paths[0]} but is the builtin in {paths[1]}", []
+            return f"`{used}` is not defined in {paths[1]}", []
         if used not in was:
-            return f"`{used}` means something else in {new_file['new']}", []
-        if not _same_thing(used, (old_file["old"], new_file["new"]), trees, moved, frozenset()):
-            return f"`{used}` may not be the same thing in {new_file['new']}", []
+            return f"`{used}` means something else in {paths[1]}", []
+        if not same_thing(used, paths, trees, moved, world["paths"]()):
+            return f"`{used}` may not be the same thing in {paths[1]}", []
         same.append(used)
     left = trees[1].get(old_file["new"]) if old_file["new"] else None
     if left and name not in bindings(left) and name in loads(left):
         return f"{old_file['new']} still uses `{name}` but no longer defines it", []
-    checks = ["Defined once before and once after", "Nothing uses it at import before its new place"]
+    checks = ["Defined once before and once after", "Nothing needs it at import before its new place"]
     return None, checks + [f"`{x}` leads to the same definition in both files" for x in same]

@@ -1,17 +1,12 @@
 # Author: Minakus
-"""Reasons why a renamed name may be more than a name.
-
-Both functions return (where it is defined, first objection, is it used). They look at one version of one file.
-"""
+"""Reasons why a renamed Python name may be more than a name, found in one version of one file."""
 import ast
 import posixpath
-import re
 
-from .braces import PIECE, known_lines
 from .neutral import python_tree
-from .pyfacts import DEFS, FUNCTIONS, PLAIN_BASES, odd_decorators, tail, words
+from .pyfacts import DEFS, FUNCTIONS, PLAIN_BASES, odd_decorators, tail
+from .world import words
 
-DEFINES = r"\b(?:function\s*\*?|class|const|let|var|func)\s+{0}\b|(?<![.\w]){0}\s*:="
 LOOKUPS = {"locals", "vars", "globals", "eval", "exec", "getattr", "setattr", "hasattr", "delattr"}
 
 
@@ -36,7 +31,35 @@ def _stem_defines(files, side, module, name):
     return False
 
 
-def python_objection(file, side, name, files, cache):
+def _passed_on(owner, above, files, side, world):
+    """Is a function handed to someone who could read its parameter names, as in Depends(current)?"""
+    name = above.name if owner.name == "__init__" and isinstance(above, ast.ClassDef) else owner.name
+    texts = [(f[side], "\n".join(f[side + "_text"] or ())) for f in files if f[side]]
+    texts += [(p, world["look"](p)) for p in sorted(world["ask"]({name}).get(name, ()))] if world["known"] else []
+    for path, text in texts:
+        if name not in words(text) or path.endswith((".md", ".rst")):
+            continue
+        tree = python_tree(text.split("\n")) if path.endswith((".py", ".pyi")) else None
+        if tree is None:
+            return path
+        called = {id(x.func) for x in ast.walk(tree) if isinstance(x, ast.Call)}
+        if any(tail(x) == name and id(x) not in called for x in ast.walk(tree) if isinstance(x, (ast.Name, ast.Attribute))):
+            return path
+    return None
+
+
+def _reads_names(files, side):
+    """A file of this diff that turns functions or classes back into their names."""
+    for f in files:
+        if f[side] and f[side].endswith(".py") and {"__name__", "__qualname__"} & words("\n".join(f[side + "_text"] or ())):
+            tree = python_tree(f[side + "_text"])
+            if tree is None or any(isinstance(x, ast.Attribute) and x.attr in ("__name__", "__qualname__") for x in ast.walk(tree)):
+                return f[side]
+    return None
+
+
+def python_objection(file, side, name, files, cache, world):
+    """Return (where the name is defined, first objection, is it used)."""
     key = (id(file), side)
     if key not in cache:
         tree = python_tree(file[side + "_text"])
@@ -51,11 +74,16 @@ def python_objection(file, side, name, files, cache):
         if isinstance(x, DEFS) and x.name == name:
             where = where or spot
             why = why or _definition(x, above, name)
+            if not why and _reads_names(files, side):
+                why = f"{_reads_names(files, side)} reads `__name__`, so the name itself is data"
         elif isinstance(x, ast.arg) and x.arg == name:
             where = where or spot
             owner = parents.get(id(above))
             if odd_decorators(owner) or getattr(owner, "name", "").startswith("test"):
                 why = why or f"it is a parameter that a framework may fill by name ({spot})"
+            elif isinstance(owner, FUNCTIONS) and not why:
+                taker = _passed_on(owner, parents.get(id(owner)), files, side, world)
+                why = taker and f"`{owner.name}` is passed on in {taker}, where someone may read its parameter names"
         elif isinstance(x, ast.Name) and x.id == name:
             if isinstance(x.ctx, ast.Store):
                 where = where or spot
@@ -94,12 +122,14 @@ def _definition(node, above, name):
     if odd_decorators(node):
         return f"its decorator `{odd_decorators(node)[0]}` may register it by name"
     bases = [tail(b) for b in getattr(node, "bases", ())]
+    if isinstance(node, ast.ClassDef) and node.decorator_list:
+        return f"its decorator `{tail(node.decorator_list[0])}` may print the class name"
     if isinstance(node, ast.ClassDef) and not (set(bases) <= PLAIN_BASES and not node.keywords):
         return f"its base class `{bases[0] if bases else '?'}` may use the class name"
     if isinstance(above, ast.ClassDef) and (above.bases or above.keywords):
         return f"`{above.name}` has a base class that may call this method by name"
-    if isinstance(above, ast.ClassDef) and not isinstance(node, FUNCTIONS):
-        return "it is a class inside a class"
+    if isinstance(above, ast.ClassDef) and not (isinstance(node, FUNCTIONS) and name.startswith("_")):
+        return f"it is a public part of `{above.name}`, which other code may call by name"
     return None
 
 
@@ -119,39 +149,3 @@ def _attribute(node, file, side, name, files, parents, tree):
             if base and (alias.asname or alias.name) == base and _stem_defines(files, side, alias.name, name):
                 return None
     return f"it is used as an attribute of something else ({spot})"
-
-
-def brace_objection(file, side, name, files, _):
-    text, path = file[side + "_text"], file[side]
-    word = r"(?<![\w$])" + re.escape(name) + r"(?![\w$])"
-    where, uses = None, 0
-    if known_lines(text) < len(text):
-        return None, f"{path} has text that spans lines, so strings cannot be told from code", False
-    for no, line in enumerate(text, 1):
-        if name not in line:
-            continue
-        spot = f"{path}:{no}"
-        for piece in PIECE.findall(line):
-            if piece[:1] in "\"'`" and re.search(word, piece):
-                return where, f"it also appears inside a string ({spot})", True
-        code = PIECE.sub(" ", line)
-        if re.match(r"\s*(import\b|export\s*(type\s*)?\{)", code):
-            source = re.search(r"from\s*['\"](\.[^'\"]*)['\"]", line)
-            here = posixpath.normpath(posixpath.join(posixpath.dirname(path), source[1])) if source else None
-            if re.search(word, code) and not any(f[side] and posixpath.splitext(f[side])[0] in (here, posixpath.splitext(here or "")[0])
-                                                 for f in files):
-                return where, f"it is imported from or exported to code outside this diff ({spot})", True
-            uses += 1
-            continue
-        if re.search(r"\.\s*" + word + "|" + word + r"\s*\??:(?!=)|\s" + word + r"=[{\"']", line):
-            return where, f"it is used as a property or a key ({spot})", True
-        if re.search(r"[{,]\s*" + word + r"\s*(?:[,}]|=(?!=))|^\s*" + word + r"\s*(?:=[^=].*)?,?\s*$"
-                     r"|^\s*(?:(?:async|get|set|static)\s+|\*)*" + word + r"\s*\([^)]*\)\s*\{", code):
-            return where, f"it may be a key in short form ({spot})", True
-        if re.search(r"func\s+\([^)]*\)\s*" + word, code):
-            return where, f"it is a method that an interface may ask for ({spot})", True
-        uses += len(re.findall(word, code))
-        if re.search(DEFINES.format(re.escape(name)), code):
-            where = where or spot
-            uses -= 1
-    return where, None, uses > 0

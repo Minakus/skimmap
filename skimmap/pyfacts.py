@@ -1,10 +1,10 @@
 # Author: Minakus
 """Facts about one version of a Python file: where names are bound, and how they are used."""
 import ast
-import re
 from functools import lru_cache
 
 from .neutral import python_tree
+from .world import words
 
 SAFE_DECORATORS = {"staticmethod", "classmethod", "property", "dataclass", "abstractmethod", "lru_cache",
                    "cache", "cached_property", "wraps", "contextmanager", "overload", "final", "override"}
@@ -13,11 +13,6 @@ PLAIN_BASES = {"object", "ABC", "Exception", "ValueError", "TypeError", "Runtime
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 DEFS = (*FUNCTIONS, ast.ClassDef)
 SCOPES = (*DEFS, ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-WORD = re.compile(r"[^\W\d]\w*")
-
-
-def words(text):
-    return set(WORD.findall(text))
 
 
 def string_lines(lines):
@@ -65,13 +60,12 @@ def locals_of(node):
         return set()
     spec = node.args
     found = {a.arg for a in [*spec.posonlyargs, *spec.args, *spec.kwonlyargs, spec.vararg, spec.kwarg] if a}
-    todo, shared = list(node.body), set()
+    todo = list(node.body)
+    shared = {n for x in ast.walk(node) if isinstance(x, (ast.Global, ast.Nonlocal)) for n in x.names}
     while todo:
         x = todo.pop()
         if isinstance(x, DEFS):
             found.add(x.name)
-        elif isinstance(x, (ast.Global, ast.Nonlocal)):
-            shared.update(x.names)
         elif isinstance(x, (ast.Import, ast.ImportFrom)):
             found.update((a.asname or a.name).split(".")[0] for a in x.names)
         elif isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store):
@@ -90,6 +84,21 @@ def eager(node):
     parts = [*node.decorator_list, *node.bases, *(k.value for k in node.keywords)]
     for item in node.body:
         parts += eager(item) if isinstance(item, DEFS) else [item]
+    return parts
+
+
+def defaults(node):
+    """Values that are worked out once, when the definition runs."""
+    if isinstance(node, FUNCTIONS):
+        return [x for x in [*node.args.defaults, *node.args.kw_defaults] if x]
+    parts = []
+    for item in node.body:
+        if isinstance(item, DEFS):
+            parts += defaults(item)
+        elif isinstance(item, ast.AnnAssign):
+            parts += [item.value] if item.value else []
+        else:
+            parts.append(item)
     return parts
 
 

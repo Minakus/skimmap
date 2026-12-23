@@ -1,6 +1,5 @@
 # Author: Minakus
 """Run every rule in a fixed order and prove that no line got lost."""
-import posixpath
 import re
 
 from . import gitio
@@ -11,11 +10,12 @@ from .moves import fold_moves
 from .neutral import fold_neutral
 from .parse import parse
 from .renames import fold_renames
+from .world import make_world
 
 # Characters that do not show, or that make text read in another order than it runs.
 HIDDEN = re.compile("[\x00-\x08\x0b-\x0d\x0e-\x1f\x7f-\x9f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e"
                     "\u2060-\u206f\u3164\ufeff\uffa0\ufe00-\ufe0e\U000e0000-\U000e01ef]")
-DOCS = (".md", ".rst", ".txt", ".adoc")
+CODING = re.compile(r"[ \t\f]*#.*coding[:=]")
 
 
 def load(data, revs, cwd=None):
@@ -36,18 +36,20 @@ def load(data, revs, cwd=None):
     return files, top, gitio.find_tree(files, top, revs)
 
 
+def _head(lines):
+    """The first two lines, if they tell the system how to run or read the file."""
+    return [(no, x) for no, x in enumerate(lines[:2]) if CODING.match(x) or no == 0 and x.startswith("#!")]
+
+
 def classify(files, top=None, tree=None):
     """Give every changed line its final state."""
-    touched = {p for f in files for p in (f["old"], f["new"]) if p}
-
-    def ask(names):
-        found = gitio.mentions({n for n in names if n.isascii()}, tree, top, touched)
-        return found and {n: {p for p in paths if posixpath.splitext(p)[1].lower() not in DOCS}
-                          for n, paths in found.items()}
-
+    world = make_world(files, top, tree)
     for file in files:
+        moved_head = file["old"] and file["new"] and file["new_text"] is not None and _head(file["old_text"]) != _head(file["new_text"])
         for run in file["runs"]:
             lines = run["old"] + run["new"]
+            if moved_head:
+                suspect([x for x in lines if x["no"] <= 2], "The line that says how to run or read this file changed or moved")
             if file["opaque"]:
                 suspect(lines, file["notes"][-1].capitalize())
             for x in lines:
@@ -57,8 +59,8 @@ def classify(files, top=None, tree=None):
     fold_generated(files)
     fold_neutral(files)
     fold_braces(files)
-    fold_renames(files, tree is not None, ask)
-    fold_moves(files, tree is not None, ask)
+    fold_renames(files, world)
+    fold_moves(files, world)
     fold_blank(files)
     return check_balance(files)
 

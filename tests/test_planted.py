@@ -3,6 +3,10 @@
 import pytest
 from helpers import compare, folded, rules, visible
 from planted_cases import BUGS, HONEST
+from planted_review import BUGS as MORE
+from planted_review_moves import BUGS as MOVES
+
+BUGS = BUGS + MORE + MOVES
 
 
 def names(cases):

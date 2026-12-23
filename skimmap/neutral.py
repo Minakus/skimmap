@@ -15,9 +15,9 @@ import warnings
 from .model import ext, fold, open_parts, splice, suspect, texts
 
 BUDGET = 400  # shortcut: parses per file; runs left over stay visible, raise it if big reformats need it
-TOOL = re.compile(r"#!|# ///|coding[:=]|type:|noqa|pragma|pylint|fmt:|isort|nosec|pyright|mypy|ruff|flake8"
+TOOL = re.compile(r"#!|# ///|coding[:=]|type:|noqa|pragma|pylint|fmt:|isort|nosec|\bpyright|mypy|ruff|flake8"
                   r"|yapf|black|nopep8|nosonar|cython|distutils|language_level|region|%%|ty:|codespell|pyre|pytype|nosem|lgtm"
-                  r"|codeql|skipcq|noinspection|sourcery|no.?cover|[:\[-]\s*(?:ignore|allow|disable|enable|skip)", re.I)
+                  r"|^#\s*(?:(?-i:MAGIC|COMMAND|DBTITLE)|databricks|[!%+])|codeql|skipcq|noinspection|sourcery|airflow|\bdag\b|no.?cover|[:\[-]\s*(?:ignore|allow|disable|enable|skip)", re.I)
 CANNOT_PARSE = (SyntaxError, ValueError, RecursionError, MemoryError)
 
 
@@ -120,7 +120,8 @@ def fold_python(file, rename=None, names=""):
     for _, old, _, new in neutral_parts(file, python_form, rename):
         was = [old_notes[x["no"]] for x in old if x["no"] in old_notes]
         now = [new_notes[x["no"]] for x in new if x["no"] in new_notes]
-        if any(TOOL.search(note) for note in was + now) or (script and was != now):
+        if any(TOOL.search(note) for note in was + now) or script and (was != now or any(
+                x["text"].strip()[:1] in ("", "#") for x in old + new)):
             suspect(old + new, "This comment may be an instruction to a tool, not just text")
         elif rename:
             also = "the layout" if [rename(note) for note in was] == now else "a comment"

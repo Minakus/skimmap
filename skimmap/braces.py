@@ -16,13 +16,14 @@ PIECE = re.compile(r'"(?:[^"\\]|\\.)*"' r"|'(?:[^'\\]|\\.)*'" r"|`(?:[^`\\$]|\$(
 TAGS = re.compile(r"</(?=[A-Za-z>])|/>")
 PROSE = re.compile(r"\s*//\s+[A-Za-z][A-Za-z0-9 ,.'!?()-]*\s*")
 TOOL = re.compile(r"lint|ignore|enable|disable|jshint|jscs|prettier|istanbul|coverage|webpack|vite|noinspection"
-                  r"|clang|cppcheck|coverity|falls? ?through|region|flow|sonar|generated|biome|deno", re.I)
+                  r"|clang|cppcheck|coverity|falls? ?through|region|flow|sonar|generated|biome|deno|nosem|nosec|lgtm"
+                  r"|skipcq|nopmd|codeql|gitleaks", re.I)
 LIMIT = 4_000_000  # shortcut: larger runs are not aligned and stay visible
 
 
 def known_lines(lines):
     """How many lines from the top surely start outside any string or template literal."""
-    inside = False
+    inside, opening = False, 0
     for at, line in enumerate(lines):
         rest = line
         if inside:
@@ -36,8 +37,10 @@ def known_lines(lines):
         code, opened, _ = bare.partition("/*")
         if "/" in TAGS.sub(" ", code) and re.search(r"""["'`]|/\*|//""", rest):
             return at  # could be a regular expression hiding a quote
-        inside = bool(opened)
-    return len(lines)
+        if opened and code.strip(" \t{"):
+            return at  # a comment that starts behind something, or visible text such as image/*
+        inside, opening = bool(opened), at
+    return opening if inside else len(lines)
 
 
 def fold_braces(files):
@@ -52,11 +55,17 @@ def fold_braces(files):
             lines = run["old"] + run["new"]
             if not is_open(lines) or any(x["no"] > trust[x["side"]] for x in lines):
                 continue
-            if plain and all(_is_prose(x["text"]) for x in lines):
+            if plain and all(_is_prose(x["text"]) and not _joined(file, x) for x in lines):
                 fold(lines, "comment", "Only // comments differ",
                      ["Every line is a plain sentence after //", "None of them looks like a tool instruction"])
             else:
                 _fold_indent(run)
+
+
+def _joined(file, x):
+    """Is this line glued to the one above it by a backslash?"""
+    text = file["old_text" if x["side"] == "-" else "new_text"]
+    return x["no"] > 1 and text[x["no"] - 2].rstrip().endswith("\\")
 
 
 def _is_prose(text):
@@ -94,14 +103,15 @@ def _blank_ok(file, lines):
     """Numbers of the blank lines that cannot matter."""
     from .pyfacts import string_lines
     if ext(file) in BRACES:
-        end, banned = known_lines(lines), set()
+        end, banned = 0 if 'import "C"' in lines else known_lines(lines), set()
     else:
         banned = string_lines(lines)
         end = 0 if banned is None else len(lines)
+    near_no = ("//", "#") if any(x.startswith("# ///") for x in lines) else "//"
     ok = set()
     for at in range(end):
         near = lines[max(at - 1, 0):at + 2]
         if not lines[at].strip(" \t\r") and at + 1 not in (banned or ()) \
-                and not any(x.rstrip().endswith("\\") or x.lstrip().startswith("//") for x in near):
+                and not any(x.rstrip().endswith("\\") or x.lstrip().startswith(near_no) for x in near):
             ok.add(at + 1)
     return ok
