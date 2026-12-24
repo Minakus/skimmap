@@ -41,11 +41,13 @@ python -m skimmap main..HEAD           # compare two commits
 python -m skimmap main                 # your working copy against main
 python -m skimmap main -- src/         # one folder
 python -m skimmap main..HEAD --open    # open the page when it is ready
+git diff --cached | python -m skimmap  # with an option of git diff: let git run, and pipe the result
 ```
 
 You get a summary in the terminal and one file, `skimmap.html`. The page works offline and contains the changed code, so
-treat it like the code itself. On Windows PowerShell, prefer `python -m skimmap main` over the pipe: older versions of
-PowerShell change the text that goes through a pipe.
+treat it like the code itself. Pages from earlier runs may stay in the folder; they do not count as users of a name. On
+Windows PowerShell, prefer `python -m skimmap main` over the pipe: older versions of PowerShell change the text that goes
+through a pipe.
 
 ## What "skip" means
 
@@ -129,6 +131,12 @@ If you find a change in behaviour in the skip pile, [it is the most useful issue
 - **"Same program" means same for the Python that runs skimmap.** Use a Python version close to the one your project uses.
 - **It shows too much rather than too little.** New code is new code, and you have to read it. A diff of mostly new code
   will say something like "Read 1,150, glance at 30, skip 20", and that is the honest answer.
+- **A very long line is not printed whole when only a part of it changed.** In minified code the changed words are marked, and
+  the page says how many unchanged characters it left out. A long line that is new is printed whole.
+- **A diff that was cut off can look complete.** If a pipe breaks in the middle of a change, skimmap refuses the diff. If it
+  breaks exactly between two files or two blocks of lines, or inside the last line, nothing in the diff shows it.
+- **Large diffs take time.** 50,000 changed lines of renames and new quotes took about 15 seconds on a desktop PC. After three
+  seconds skimmap says that it is still working.
 - **A piped diff has no commit in it.** To check the files outside the diff, skimmap uses your working copy if it matches the
   diff, or else `HEAD`. For an older commit, name the commits instead: `python -m skimmap abc123^!`. The page says which
   files it used.
