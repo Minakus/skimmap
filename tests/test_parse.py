@@ -3,7 +3,7 @@
 import subprocess
 
 import pytest
-from helpers import change, compare, folded, lines, run_git, shown, start, write
+from helpers import change, compare, folded, lines, make_executable, run_git, shown, start, write
 from skimmap import gitio
 from skimmap.cli import build, main
 from skimmap.parse import parse
@@ -37,7 +37,7 @@ def test_a_cut_is_noticed_wherever_it_can_be(tmp_path):
     write(tmp_path, {"both.txt": many.replace("row 3\n", "row three\n").replace("row 30\n", "row thirty\n"), "bin.dat": b"\0\2", "gone.txt": None,
                      "gone_empty.txt": None, "old name.txt": None, "new name.txt": "one\ntwo\nthree\n", "edit.txt": None, "\u00e4.txt": None, "\u00fc.txt": "1\n2\n3\n",
                      "edited.txt": many.replace("row", "line").replace("line 7\n", "line seven\n"), "fresh.txt": "new", "fresh_empty.txt": "# not empty\n"})
-    run_git(tmp_path, "update-index", "--chmod=+x", "mode.sh")
+    make_executable(tmp_path, "mode.sh")
     run_git(tmp_path, "add", "-A", "-N")
     write(tmp_path, {"fresh_empty.txt": ""})
     for options in ([], ["--full-index"], ["-c", "core.quotepath=false"]):

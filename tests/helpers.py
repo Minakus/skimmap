@@ -16,6 +16,12 @@ def run_git(cwd, *args):
                    cwd=cwd, check=True, capture_output=True)
 
 
+def make_executable(folder, name):
+    """Set the bit on disk and in the index: with core.fileMode git reads the disk, without it (Windows) only the index."""
+    (folder / name).chmod(0o755)
+    run_git(folder, "update-index", "--chmod=+x", name)
+
+
 def write(folder, files):
     for name, text in files.items():
         path = folder / name

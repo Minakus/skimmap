@@ -3,7 +3,7 @@
 import re
 
 import pytest
-from helpers import change, compare, glanced, run_git, shown, start, write
+from helpers import change, compare, glanced, make_executable, run_git, shown, start, write
 from skimmap import gitio
 from skimmap.cli import build, main
 from skimmap.world import is_page
@@ -72,7 +72,7 @@ def test_a_file_without_changed_content_switches_nothing_off(tmp_path, before, a
     if fresh:
         write(tmp_path, {fresh: QUIET[name], name: None})
     else:
-        run_git(tmp_path, "update-index", "--chmod=+x", name)
+        make_executable(tmp_path, name)
     result = change(tmp_path, after)
     assert result["tree"] == "" and result["count"]["suspect"] == 0 and glanced(result)
     assert [s["why"] for s in result["stops"]] == [f"renamed from {name} to {fresh}" if fresh else "file mode changed from 100644 to 100755"]
