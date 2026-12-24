@@ -6,11 +6,12 @@ import re
 from html import escape
 from itertools import groupby
 
+from .gitio import NO_GIT, git
 from .model import LIKELY, PROVEN, lines_of
 from .rows import code_html, line_html, prose, text
+from .world import is_page
 
 HOME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "page.html")
-OURS = b'<meta name="generator" content="skimmap">'
 
 
 def _strip(result):
@@ -87,17 +88,23 @@ def _ledger(entries, state, titles):
     return "\n".join(out)
 
 
+def blind_note(result):
+    """What to say when the full text of some files is missing. Used on the page and in the terminal."""
+    n = len(result["blind"])
+    cause = "Run skimmap inside the repository the diff came from" if git(["--version"]) else NO_GIT
+    return f"{n} file{'s' * (n != 1)} could not be read in full, so nearly all of {'their' if n != 1 else 'its'} lines are shown. {cause}."
+
+
 def _intro(result, entries):
     count, stops = result["count"], len(result["stops"])
     summaries = sum(k[0] == "glance" for k in entries)
-    left = count["read"] + count["suspect"]
+    left, likely, skip = count["read"] + count["suspect"], count["glance"], count["folded"]
     out = [f'<ul class="key"><li class="ink">Read {left:,} line{"s" * (left != 1)}, in {stops} stop{"s" * (stops != 1)}, the odd ones first.</li>'
-           f'<li class="mid"><a href="#glance">Glance</a> at {summaries} summar{"y" if summaries == 1 else "ies"} that stand for {count["glance"]:,} lines. They look mechanical, but nothing proves it.</li>'
-           f'<li class="fog"><a href="#skip">Skip</a> {count["folded"]:,} lines. A parser proved that the Python code or JSON data is the same with and without them.</li></ul>',
+           f'<li class="mid"><a href="#glance">Glance</a> at {summaries} summar{"y that stands" if summaries == 1 else "ies that stand"} for {likely:,} line{"s" * (likely != 1)}. {"It looks" if likely == 1 else "They look"} mechanical, but nothing proves it.</li>'
+           f'<li class="fog"><a href="#skip">Skip</a> {skip:,} line{"s" * (skip != 1)}. A parser proved that the Python code or JSON data is the same with and without them.</li></ul>',
            "<p>Keys: <code>j</code> next stop, <code>k</code> back, <code>x</code> mark as read.</p>"]
     if result["blind"]:
-        out.append(f'<p class="warn">{len(result["blind"])} file(s) could not be read in full, so nearly all of their lines are shown. '
-                   "Run skimmap inside the repository the diff came from.</p>")
+        out.append(f'<p class="warn">{text(blind_note(result))}</p>')
     elif result["tree"] is None:
         out.append('<p class="warn">The files outside this diff could not be checked, so renames and moves between files are shown in full.</p>')
     else:
@@ -120,7 +127,7 @@ def write_page(result, path, title, kinds):
     """Write the page, but never over a file that skimmap did not make."""
     if os.path.exists(path):
         with open(path, "rb") as handle:
-            if OURS not in handle.read(600):
+            if not is_page(handle.read(600).decode("utf-8", "replace")):
                 raise ValueError(f"{path} exists and is not a skimmap page; choose another name with -o")
     page = render(result, title, kinds)
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
