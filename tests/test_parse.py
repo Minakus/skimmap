@@ -3,7 +3,7 @@
 import subprocess
 
 import pytest
-from helpers import change, compare, folded, lines, run_git, shown, start
+from helpers import change, compare, folded, lines, run_git, shown, start, write
 from skimmap import gitio
 from skimmap.cli import build, main
 from skimmap.parse import parse
@@ -27,6 +27,57 @@ def test_empty_diff_has_no_lines():
 def test_bad_input_is_refused(data, message):
     with pytest.raises(ValueError, match=message):
         parse(data)
+
+
+def test_a_cut_is_noticed_wherever_it_can_be(tmp_path):
+    """Cut the diff after every byte. What is still accepted must end together with a file or a block of lines."""
+    many = "".join(f"row {n}\n" for n in range(40))
+    start(tmp_path, {"both.txt": many, "bin.dat": b"\0\1", "gone.txt": "a\n", "gone_empty.txt": "", "mode.sh": "echo\n",
+                     "old name.txt": "one\ntwo\nthree\n", "edit.txt": many.replace("row", "line"), "\u00e4.txt": "1\n2\n3\n"})
+    write(tmp_path, {"both.txt": many.replace("row 3\n", "row three\n").replace("row 30\n", "row thirty\n"), "bin.dat": b"\0\2", "gone.txt": None,
+                     "gone_empty.txt": None, "old name.txt": None, "new name.txt": "one\ntwo\nthree\n", "edit.txt": None, "\u00e4.txt": None, "\u00fc.txt": "1\n2\n3\n",
+                     "edited.txt": many.replace("row", "line").replace("line 7\n", "line seven\n"), "fresh.txt": "new", "fresh_empty.txt": "# not empty\n"})
+    run_git(tmp_path, "update-index", "--chmod=+x", "mode.sh")
+    run_git(tmp_path, "add", "-A", "-N")
+    write(tmp_path, {"fresh_empty.txt": ""})
+    for options in ([], ["--full-index"], ["-c", "core.quotepath=false"]):
+        ask = ["git", *options, "diff"] if "-c" in options else ["git", "diff", *options]
+        data = subprocess.run([*ask, "-M", "--no-rename-empty", "HEAD"], cwd=tmp_path, capture_output=True).stdout
+        assert data.count(b"similarity index 100%") == 2 and len(parse(data)) == 10
+        accepted = 0
+        for cut in range(1, len(data)):
+            try:
+                parse(data[:cut])
+            except ValueError:
+                continue
+            accepted += 1
+            whole = data[cut - 1:cut] == b"\n"
+            rest = data[cut:] if whole else data[data.find(b"\n", cut) + 1:]
+            assert rest.startswith((b"diff --git ", b"@@ ", b"\\ ")) or not rest, data[max(cut - 60, 0):cut]
+            row = data[data.rfind(b"\n", 0, cut) + 1:cut]
+            assert whole or cut == data.find(b"\n", cut) or row[:1] in b"+- \\", row  # inside the last line of a block nobody can tell
+        assert accepted > 9
+
+
+@pytest.mark.parametrize("tail", [
+    "rename from a.txt\nrename to b.txt\n", "similarity index 100%\nrename from a.txt\nrename to b.txt", "old mode 100644\nnew mode 100755\nrename from a.txt\nrename to b.txt\n",
+    "similarity index 100%\ncopy from a.txt\ncopy to b.txt\n", "similarity index 100%\nrename from a.txt\nrename to b.txt\n-- \n2.55.0\n\n",
+    "index 1111111..2222222\nBinary files a/a.txt and b/a.txt differ\n", "index 1111111..2222222\nGIT binary patch\nliteral 1\nIcmZPo000310RR91\n\n",
+])
+def test_a_whole_header_without_lines_is_accepted(tail):
+    name = "a.txt" if "index 111" in tail else "b.txt"
+    assert len(parse(f"diff --git a/a.txt b/{name}\n{tail}".encode())) == 1
+
+
+@pytest.mark.parametrize("tail", [
+    "", "old mode 100644\n", "index 1111111..2222222 100644\n", "index 1111111..2222222 100644\n--- a/a.txt\n", "new file mode 100644\n", "deleted file mode 100644\n",
+    "new file mode 120000\nindex 0000000..2222222\n", "new file mode 100644\nindex 0000000..e69d\n",
+    "similarity index 90%\nrename from a.txt\nrename to a.txt\n", "Submodule ",
+])
+def test_half_a_header_is_refused(tail):
+    head = "" if tail == "Submodule " else "diff --git a/a.txt b/a.txt\n"
+    with pytest.raises(ValueError, match="cut off or damaged"):
+        parse(f"{head}{tail}".encode())
 
 
 def test_counts_agree_with_git(tmp_path):

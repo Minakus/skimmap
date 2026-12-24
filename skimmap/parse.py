@@ -8,6 +8,10 @@ import re
 
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 ESCAPE = re.compile(rb'\\([0-7]{3}|.)', re.S)
+# All that git writes about a file without lines to show: a new mode, a new name, both, or an empty file that came or went.
+WHOLE = re.compile(r"(?:old mode \d{6}\nnew mode \d{6}(?:\n|$))?(?:(?:similarity index 100%\n)?(rename|copy) from .+\n\1 to (.+))?"
+                   r"|(?:new|deleted) file mode \d{6}\nindex (\w+)\.\.(\w+)")
+NOTHING = re.compile(r"0+|e69d\w*|473a\w*")  # no file, or the hash of an empty one (SHA-1, SHA-256)
 LETTERS = {b"n": b"\n", b"t": b"\t", b"r": b"\r", b"a": b"\a", b"b": b"\b", b"f": b"\f", b"v": b"\v"}
 
 
@@ -43,24 +47,39 @@ def _new_file(head):
             "notes": [], "opaque": False, "old_blob": None}
 
 
+def _is_whole(rows):
+    """Is this header, without any lines below it, all that git had to say? If not, the end of the diff is missing."""
+    text = "\n".join(rows[1:]).replace("\r", "").partition("\n-- \n")[0].strip()  # git format-patch signs with "-- "
+    if re.search(r"^(Binary files .* differ|GIT binary patch)$", text, re.M):
+        return True
+    found = WHOLE.fullmatch(text)
+    if not text or not found:
+        return False
+    if found[3]:
+        return len(found[3]) == len(found[4]) and bool(NOTHING.fullmatch(found[3]) and NOTHING.fullmatch(found[4]))
+    name = (found[2] or "").lstrip('"')  # the first line ends with the same name, unless this one was cut
+    return not found[2] or bool(name) and rows[0].rstrip("\r").endswith(tuple(before + name for before in '/ "'))
+
+
 def parse(data):
     """Return the list of files. Raises ValueError when the input is not a plain git diff."""
-    rows, files, file, at = decode(data), [], None, 0
+    rows, files, file, at, last = decode(data), [], None, 0, None
     if any("\x1b[" in r for r in rows if r.lstrip("\x1b[0123456789;m").startswith("diff --git ")):
         raise ValueError("this diff contains colour codes; use `git diff --no-color`")
     while at < len(rows):
         row = rows[at]
         at += 1
         if row.startswith("diff --git "):
-            file = _new_file(row)
+            file, last = _new_file(row), at - 1
             files.append(file)
         elif row.startswith(("diff --cc ", "diff --combined ")):
             raise ValueError("this is a combined merge diff; compare two commits instead, "
                              "for example main...HEAD")
         elif row.startswith("Submodule "):  # diff.submodule=log prints this instead of a diff
             file = _new_file("diff --git a/- b/-")
-            file.update(old=row.split()[1], new=row.split()[1], opaque=True, notes=[row.strip()])
+            file.update(old=row.split(" ")[1], new=row.split(" ")[1], opaque=True, notes=[row.strip()])
             files.append(file)
+            last = None
         elif file is None:
             continue
         elif row.startswith("@@ "):
@@ -73,6 +92,10 @@ def parse(data):
         if not file["runs"] and not file["notes"]:
             file["notes"].append("empty file added" if not file["old"] else "empty file removed" if not file["new"] else
                                  "listed by git without a visible change")
+    half = rows[-1] and any(word.startswith(rows[-1]) for word in ("diff --git ", "@@ "))
+    if files and (half or last is not None and not files[-1]["runs"] and not _is_whole(rows[last:])):
+        raise ValueError(f"the diff is cut off or damaged: the changes to {file['new'] or file['old']} are not complete "
+                         "(options that hide changes, such as -w, can cause this too)")
     if not files and any(r.strip() for r in rows):
         raise ValueError("no `diff --git` header found; is this the output of `git diff`?")
     return files
