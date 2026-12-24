@@ -6,7 +6,7 @@ from functools import lru_cache
 
 from .neutral import python_tree
 from .pyfacts import DEFS, tail
-from .world import is_doc, words
+from .world import is_doc, is_page, words
 
 
 def parents_of(tree):
@@ -62,7 +62,7 @@ def _mentioning(name, files, side, world):
     """Every file that mentions a name, inside and outside the diff, as (path, text)."""
     found = [(f[side], "\n".join(f[side + "_text"] or ())) for f in files if f[side]]
     found += [(p, world["look"](p)) for p in sorted(world["ask"]({name}).get(name, ()))]
-    return [(p, t) for p, t in found if name in words(t) and not is_doc(p)]
+    return [(p, t) for p, t in found if name in words(t) and not is_doc(p) and not is_page(t)]
 
 
 def built_on(name, files, side, world):

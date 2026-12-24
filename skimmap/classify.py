@@ -34,7 +34,12 @@ def load(data, revs, cwd=None):
             rebuild(file, gitio.split(blob))
         elif not file["new"]:
             rebuild(file, [x["text"] for run in file["runs"] for x in run["old"]])
-    return files, top, gitio.find_tree(files, top, revs)
+    tree = gitio.find_tree(files, top, revs)
+    if tree is not None:  # imports lead to renamed modules, so those are needed although nothing in them changed
+        same = {f["new"]: f for f in files if gitio.unchanged(f) and f["new"].endswith(".py")}
+        for name, data in gitio.contents(list(same), tree, top).items():
+            same[name]["old_text"] = same[name]["new_text"] = gitio.split(data)
+    return files, top, tree
 
 
 def _head(lines):

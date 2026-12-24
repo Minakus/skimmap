@@ -8,6 +8,7 @@ from functools import lru_cache
 from . import gitio
 
 DOCS = (".md", ".rst", ".adoc")
+OURS = '<meta name="generator" content="skimmap">'
 WORD = re.compile(r"[^\W\d]\w*")
 # Functions and classes that a test runner or a framework looks for by itself.
 FOUND_BY_NAME = re.compile(
@@ -28,18 +29,30 @@ def is_doc(path):
     return posixpath.splitext(path)[1].lower() in DOCS or posixpath.basename(path) in ("LICENSE", "COPYING", "NOTICE", "AUTHORS")
 
 
+def is_page(text):
+    """A page that skimmap wrote. It quotes the code of a diff, but it does not use it. Our template is not a page."""
+    head = text[:600]
+    return head[:15].lower() == "<!doctype html>" and OURS in head and "%%" not in head
+
+
+def only_quotes(file):
+    """Documentation and our own pages mention names without using them."""
+    return is_doc(file["new"] or file["old"]) or is_page("\n".join((file["new_text"] or file["old_text"] or [])[:20]))
+
+
 def make_world(files, top, tree):
     """Return a dict of questions one can ask. `known` is False when the new tree could not be found."""
-    touched = {p for f in files for p in (f["old"], f["new"]) if p}
+    touched = {p for f in files if f["new_text"] is not None or not gitio.unchanged(f) for p in (f["old"], f["new"]) if p}
 
     def ask(names):
-        """Map each name to the untouched files that mention it. Documentation does not count."""
+        """Map each name to the untouched files that mention it. Documentation and our own pages do not count."""
         if tree is None:
             return {}
-        found = gitio.mentions({n for n in names if n.isascii()}, tree, top, touched)
+        found = gitio.mentions({n for n in names if n.isascii()} | {"skimmap"}, tree, top, touched)
         if found is None:
             raise ValueError("git grep failed, so the files outside this diff could not be checked")
-        return {n: {p for p in paths if not is_doc(p)} for n, paths in found.items()}
+        ours = {p for p in found.get("skimmap", ()) if is_page(look(p))}
+        return {n: {p for p in paths - ours if not is_doc(p)} for n, paths in found.items()}
 
     @lru_cache(maxsize=None)
     def look(path):
@@ -53,18 +66,16 @@ def make_world(files, top, tree):
 
     @lru_cache(maxsize=None)
     def paths():
-        """Every file of the new tree, as a set."""
-        args = ["ls-tree", "-r", "-z", "--name-only", "--full-tree", tree] if tree else [
-            "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
-        out = gitio.git(args, top)
-        if out is None:
+        """Every file of the new tree, as a set. Without a repository, only the diff is known."""
+        listed = gitio.paths(tree, top) if top else set()
+        if listed is None:
             raise ValueError("git could not list the files of the repository")
-        return {p for p in out.decode("utf-8", "surrogateescape").split("\0") if p} | {f["new"] for f in files if f["new"]}
+        return listed | {f["new"] for f in files if f["new"]}
 
     @lru_cache(maxsize=2)
     def text(side):
         """Every changed file, old or new, in one string."""
-        return "\n".join(line for f in files for line in f[side + "_text"] or ())
+        return "\n".join(line for f in files if not is_page("\n".join((f[side + "_text"] or [])[:20])) for line in f[side + "_text"] or ())
 
     return {"known": tree is not None, "tree": tree, "ask": ask, "look": look, "paths": paths, "text": text}
 
@@ -72,7 +83,7 @@ def make_world(files, top, tree):
 def others(files, *but):
     """The new text of every changed file except some, as (path, text)."""
     return [(f["new"], "\n".join(f["new_text"])) for f in files if f["new"] and f["new_text"] is not None
-            and not is_doc(f["new"]) and not any(f is x for x in but)]
+            and not only_quotes(f) and not any(f is x for x in but)]
 
 
 def stem(path):

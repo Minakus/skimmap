@@ -108,6 +108,14 @@ def _where(stop):
     return ""
 
 
+def _told_once(whys):
+    """All reasons in one text. When many end in the same doubt, the first one speaks for them."""
+    groups = {}
+    for why in dict.fromkeys(whys):
+        groups.setdefault(why.rpartition(", but ")[2], []).append(why)
+    return "; ".join(g[0] + (f" (and {len(g) - 1} more like this)" if g[1:] else "") for g in groups.values())
+
+
 def make_stops(files):
     """Return the stops in reading order. Every read or suspect line is in exactly one of them."""
     stops = []
@@ -116,7 +124,7 @@ def make_stops(files):
         for runs, seen, odd in _groups(file):
             kind, why = (1, None) if odd else _reason(file, seen)
             if odd:
-                why = "; ".join(dict.fromkeys(x["why"] for x in seen if x["why"]))
+                why = _told_once(x["why"] for x in seen if x["why"])
             stops.append({"file": file, "at": at, "no": seen[-1]["no"] if seen[-1]["side"] == "-" else
                           next(x["no"] for x in seen if x["side"] == "+"), "kind": kind, "why": why,
                           "rows": _rows(file, runs), "lines": seen})

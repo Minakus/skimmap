@@ -8,7 +8,10 @@ DIFF = ["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", 
         "--full-index", "-M", "--submodule=short", "--ignore-submodules=none", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/"]
 
 
-def git(args, cwd=None, stdin=None):
+NO_GIT = "git was not found. skimmap needs it to compare versions and to read whole files"
+
+
+def git(args, cwd=None, stdin=b""):
     """Return stdout as bytes, or None when git fails or is missing."""
     try:
         done = subprocess.run(["git", *args], cwd=cwd, input=stdin, capture_output=True)
@@ -24,9 +27,13 @@ def root(cwd=None):
 
 def diff(revs, cwd=None):
     """Run git diff ourselves. Raises ValueError with git's own message."""
-    done = subprocess.run(["git", *DIFF, *revs], cwd=cwd, capture_output=True)
-    if done.returncode:
-        raise ValueError(done.stderr.decode("utf-8", "replace").strip() or "git diff failed")
+    try:
+        done = subprocess.run(["git", *DIFF, *revs], cwd=cwd, input=b"", capture_output=True)
+        if done.returncode:  # outside a repository git diff prints its whole manual, so ask something simpler first
+            here = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=cwd, input=b"", capture_output=True)
+            raise ValueError((here if here.returncode else done).stderr.decode("utf-8", "replace").strip() or "git diff failed")
+    except FileNotFoundError:
+        raise ValueError(NO_GIT) from None
     return done.stdout
 
 
@@ -58,14 +65,41 @@ def _same(lines, data):
     return data is not None and [x.rstrip("\r") for x in split(data)] == [x.rstrip("\r") for x in lines]
 
 
+def paths(tree, cwd):
+    """Every file of a revision, or of the work tree for "". None if git cannot tell."""
+    out = git(["ls-tree", "-r", "-z", "--name-only", "--full-tree", tree] if tree else
+              ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd)
+    return None if out is None else {p for p in out.decode("utf-8", "surrogateescape").split("\0") if p}
+
+
+def contents(names, tree, cwd):
+    """Map path -> bytes for those files that exist in a revision, or in the work tree for ""."""
+    if tree:
+        have = blobs([f"{tree}:{name}" for name in names], cwd)
+        return {name: have[f"{tree}:{name}"] for name in names if f"{tree}:{name}" in have}
+    have = {}
+    for name in names:
+        path = os.path.join(cwd, name)
+        if os.path.isfile(path):
+            with open(path, "rb") as handle:
+                have[name] = handle.read()
+    return have
+
+
+def unchanged(file):
+    """A file that only has a new name or a new mode. git names no content for it, because it is still the same."""
+    return bool(file["old"] and file["new"]) and not (file["runs"] or file["old_blob"] or file["opaque"])
+
+
 def find_tree(files, cwd, revs=()):
     """Find where the new version of every changed file lives: a revision, "" for the work tree, or None.
 
     A rename or a move is only safe if files outside the diff agree with it, so we must know the tree.
     """
-    if not cwd or any(f["new"] and f["new_text"] is None for f in files if not f["opaque"]):
+    same = {f["new"] for f in files if unchanged(f)}
+    known = [f for f in files if not f["opaque"] and not unchanged(f)]
+    if not cwd or any(f["new"] and f["new_text"] is None for f in known):
         return None
-    known = [f for f in files if not f["opaque"]]
     if len(revs) == 1 and re.search(r"\^!$|\^-\d*$", revs[0]):
         tries = [re.sub(r"\^(!|-\d*)$", "", revs[0])]
     elif len(revs) == 1 and ".." in revs[0]:
@@ -75,17 +109,9 @@ def find_tree(files, cwd, revs=()):
     else:
         tries = ["", "HEAD"]
     for tree in tries:
-        if tree:
-            have = blobs([f"{tree}:{f['new'] or f['old']}" for f in known], cwd)
-        else:
-            have = {}
-            for f in known:
-                path = os.path.join(cwd, f["new"] or f["old"])
-                if os.path.isfile(path):
-                    with open(path, "rb") as handle:
-                        have[":" + (f["new"] or f["old"])] = handle.read()
-        if all(_same(f["new_text"], have.get(f"{tree}:{f['new']}")) if f["new"]
-               else f"{tree}:{f['old']}" not in have for f in known):
+        have = contents([f["new"] or f["old"] for f in known], tree, cwd)
+        if all(_same(f["new_text"], have.get(f["new"])) if f["new"] else f["old"] not in have for f in known) \
+                and (not same or same <= (paths(tree, cwd) or set())):
             return tree
     return None
 

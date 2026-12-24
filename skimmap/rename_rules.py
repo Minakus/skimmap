@@ -7,7 +7,7 @@ from .braces import BRACES
 from .js_rename import brace_objection
 from .model import ext
 from .py_rename import python_objection
-from .world import WORD, is_doc
+from .world import WORD, only_quotes
 
 
 GO = set("append any bool byte cap clear close comparable complex copy delete error false float32 float64 imag int int8 int16 int32 int64 iota len"
@@ -55,7 +55,7 @@ def left_over(files, a, b, outside, world):
     for name, text in ((a, "is still used"), (b, "already existed")):
         for path in sorted(outside.get(name, ())):
             return f"`{name}` {text} in {path}, outside this diff"
-    files = [f for f in files if not is_doc(f["new"] or f["old"])]
+    files = [f for f in files if not only_quotes(f)]
     for file in files:
         for side, name, text in (("new", a, "is still used"), ("old", b, "already existed")):
             for no, line in enumerate(file[side + "_text"] or (), 1):
