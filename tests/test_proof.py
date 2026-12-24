@@ -13,7 +13,8 @@ from pathlib import Path
 from types import CodeType
 
 import pytest
-from helpers import change, folded, lines, start
+from helpers import change, compare, folded, lines, shown, start
+from skimmap import neutral
 
 SOURCES = sorted((Path(__file__).parents[1] / "skimmap").glob("*.py"))
 WORDS = ["a new line of plain words", "this part does the hard work", "see the notes above for more"]
@@ -120,3 +121,15 @@ def test_json_that_reads_differently_is_never_skipped(tmp_path, seed):
         if x["side"] == "+" and rows[x["no"] - 1][1]:
             assert rows[x["no"] - 1][0].split() == plain[x["no"] - 1].split()
     assert folded(result)
+
+
+def test_a_large_mechanical_rewrite_takes_few_parses(tmp_path, monkeypatch):
+    def job(n):
+        return f"def job_{n}(data, limit):\n    row = load_row(data, 'a{n}')\n    name = row['b']  # noqa\n    if limit > {n}:\n        name = 'none'\n    return name\n"
+
+    body = "def load_row(data, key):\n    return data[key]\n\n\n" + "\n\n".join(map(job, range(300)))
+    fresh = body.replace("load_row", "fetch_row").replace("'", '"').replace("limit > 77:", "limit >= 77:")
+    calls, dump = [], neutral.ast.dump
+    monkeypatch.setattr(neutral.ast, "dump", lambda tree: calls.append(1) or dump(tree))
+    result = compare(tmp_path, {"big.py": body}, {"big.py": fresh})
+    assert shown(result) == ["    if limit > 77:", "    if limit >= 77:"] and len(calls) < 100  # it was 1,000 and more

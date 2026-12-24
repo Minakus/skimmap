@@ -101,10 +101,16 @@ def python_comments(lines):
 
 def _bare(lines, form):
     """What must be equal for `form` to be equal, without parsing. None if a quick look cannot tell."""
-    text = "".join(lines)
+    text = "".join(re.sub(r"#[^'\"]*$", "", x) for x in lines)  # no quote after the #: a comment, or a line of a long string
     if form is json_form or "#" in text or "\\" in text:
         return None
     return re.sub(r"\s" if form is python_form else r"[\s\"'(),]", "", text)
+
+
+def _halves(part):
+    i, a, j, b = part
+    half = len(a) // 2
+    return [(i, a[:half], j, b[:half]), (i + half, a[half:], j + half, b[half:])] if half and len(a) == len(b) else []
 
 
 def neutral_parts(file, form, parts, done=(), rename=None):
@@ -112,6 +118,9 @@ def neutral_parts(file, form, parts, done=(), rename=None):
 
     A part is (old position, old lines, new position, new lines). `rename` maps old text to new names first.
     """
+    if not parts:
+        return []
+
     def was(lines):
         return [rename(t) for t in texts(lines)] if rename else texts(lines)
 
@@ -126,32 +135,25 @@ def neutral_parts(file, form, parts, done=(), rename=None):
         return (form(splice(old, [(at, len(a), texts(b)) for at, a, _, b in some])) == want_old
                 and form(splice(new, [(at, len(b), was(a)) for _, a, at, b in some])) == want_new)
 
-    odd = set()
-
-    def look(some):
-        """Remember the parts that cannot be neutral, so that nobody parses for them."""
-        for _, a, _, b in some:
-            one, two = _bare(was(a), form), _bare(texts(b), form)
-            if None not in (one, two) and one != two:
-                odd.add((id((a or b)[0]), len(a), len(b)))
-        return some
+    def pieces(part):
+        """Halve a part that cannot be neutral until its halves could be. A look at the text is enough, so nobody parses for it."""
+        i, a, j, b = part
+        one, two = _bare(was(a), form), _bare(texts(b), form)
+        if None in (one, two) or one == two:
+            return [part]
+        return [piece for half in _halves(part) for piece in pieces(half)]
 
     def search(some):
         if not some or left[0] <= 0:
             return []
-        if not any((id((a or b)[0]), len(a), len(b)) in odd for _, a, _, b in some) and same(some):
+        if same(some):
             return some
         if len(some) == 1:
-            i, a, j, b = some[0]
-            half = len(a) // 2
-            if len(a) != len(b) or not half:
-                return []
-            halves = [(i, a[:half], j, b[:half]), (i + half, a[half:], j + half, b[half:])]
-            return search(look(halves[:1])) + search(look(halves[1:]))
+            return [part for half in _halves(some[0]) for part in search(pieces(half))]
         half = len(some) // 2
         return search(some[:half]) + search(some[half:])
 
-    kept = search(look(parts))
+    kept = search([piece for part in parts for piece in pieces(part)])
     return kept if same(kept) else []
 
 
