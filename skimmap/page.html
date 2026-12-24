@@ -71,6 +71,7 @@ code { font: .86em var(--code); }
 .code b { font-weight: 400; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .add { background: var(--add); } .del { background: var(--del); }
 mark { color: inherit; border-radius: 2px; } .add mark { background: var(--add-mark); } .del mark { background: var(--del-mark); }
+.cut { color: var(--soft); font: 13px/1.4 var(--sign); border: 1px dashed var(--mid); border-radius: 3px; padding: 0 5px; margin: 0 3px; }
 .hid { background: var(--signal); color: #16203c; border-radius: 3px; padding: 0 3px; font-weight: 700; }
 a.fold { display: block; padding: 3px 14px 3px 13ch; color: var(--soft); font: 14px/1.5 var(--sign); text-decoration-color: var(--fog);
   background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--fog) 35%, transparent) 5px 7px); }
@@ -147,7 +148,10 @@ function openFold() {
 addEventListener('hashchange', openFold);
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || !stops.length) return;
-  const here = stops.findLastIndex(s => s.getBoundingClientRect().top < 130);
+  // The last stops cannot scroll to the top, so the focus counts first, as long as it is on the screen.
+  const held = document.activeElement?.closest('.stop'), box = held?.getBoundingClientRect();
+  const here = held && box.bottom > 130 && box.top < innerHeight ? stops.indexOf(held)
+    : stops.findLastIndex(s => s.getBoundingClientRect().top < 130);
   if (e.key === 'j' || e.key === 'k') {
     const next = stops[Math.min(Math.max(here + (e.key === 'j' ? 1 : -1), 0), stops.length - 1)];
     next.scrollIntoView();
